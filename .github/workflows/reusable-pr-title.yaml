@@ -38,7 +38,8 @@ jobs:
         uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           version: ${{ inputs.mise-version }}
-          # cache は mise の全ツールを save / restore するので、prek だけを入れる job では使わない
+          # cache は runner に残ったツールまで含めて mise のディレクトリ全体を save / restore し、大きなツールがあると timeout する。
+          # prek だけなら毎回取得する方が速い
           cache: false
           install_args: prek
 
