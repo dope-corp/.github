@@ -37,14 +37,17 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 name: gitleaks
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # closed は、merge や close の後も走り続ける run を concurrency で cancel するためだけに受け、job はすべて skip する
+    types: [opened, synchronize, reopened, closed]
 permissions: {}
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # merge で閉じた PR の closed では github.ref が base ブランチを指すので、PR の run は PR 番号で組む
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   gitleaks:
     name: gitleaks
+    if: ${{ github.event.action != 'closed' }}
     permissions:
       contents: read
     uses: dope-corp/.github/.github/workflows/reusable-gitleaks.yaml@<commit SHA> # v1.0.0
