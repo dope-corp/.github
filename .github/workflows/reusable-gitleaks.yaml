@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       runs-on:
-        description: job の runs-on に渡す値を JSON で書く (例 "ubuntu-latest"、["self-hosted", "Linux", "X64"])
+        description: job の runs-on に渡す値を JSON で書く (例 "ubuntu-latest"、"self-hosted")
         type: string
         default: '"ubuntu-latest"'
       mise-version:

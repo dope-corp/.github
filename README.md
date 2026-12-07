@@ -52,7 +52,7 @@ jobs:
       contents: read
     uses: dope-corp/.github/.github/workflows/reusable-gitleaks.yaml@<commit SHA> # v1.0.0
     with:
-      runs-on: '["self-hosted", "Linux", "X64"]'
+      runs-on: '"self-hosted"'
       # renovate: depName=jdx/mise
       mise-version: 2026.11.8
 ```
@@ -67,10 +67,10 @@ jobs:
 
 共通の入力です。
 
-| 入力           | 内容                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `runs-on`      | job の `runs-on` に渡す値の JSON。既定は `"ubuntu-latest"`。例: `'["self-hosted", "Linux", "X64"]'`                                                          |
-| `mise-version` | mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使うので、実行の時期や runner で版が変わる。揃えるときは指定する |
+| 入力           | 内容                                                                                                                                                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runs-on`      | job の `runs-on` に渡す値の JSON。既定は `"ubuntu-latest"`。self-hosted runner では `'"self-hosted"'` とし、OS やアーキテクチャのラベルを足さない。どの workflow も OS に依らないので、ラベルを足すと、そのラベルを持つ runner の空きを待つだけになる |
+| `mise-version` | mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使うので、実行の時期や runner で版が変わる。揃えるときは指定する                                                                                          |
 
 self-hosted runner では、PR のコード (`mise.toml` で入れるツールや pre-commit の hook) が自前の機器とネットワークの中で動き、job の実行中にそこから届く資格情報や内部のサービスに触れられます。その機器とネットワークは、job ごとに runner を作り直しても、同じ runner を使えるほかのリポジトリと共有されます。作り直さない runner では、さらにディスクと状態が job の後も残るので、そのコードを動かした跡が同じ runner の後の job にも影響しえます。そのため self-hosted runner は、外部の人の PR で workflow が動かず、その runner を使えるリポジトリのすべてに同じ人たちが書き込めるときだけ使います。それ以外は GitHub-hosted runner を使います。
 
