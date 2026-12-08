@@ -6,13 +6,14 @@
   ],
   "timezone": "Asia/Tokyo",
   "semanticCommits": "enabled",
-  "lockFileMaintenance": {
-    "enabled": true
-  },
   "pre-commit": {
     "enabled": true
   },
   "minimumReleaseAge": "7 days",
+  "vulnerabilityAlerts": {
+    "description": "脆弱性の alert による更新は公開から 7 日を待たずに PR になるので、自動 merge せず人がレビューして merge する",
+    "automerge": false
+  },
   "platformAutomerge": false,
   "schedule": [
     "before 9am on monday"
@@ -40,13 +41,12 @@
       "automergeType": "pr"
     },
     {
-      "description": "lock file maintenance には release timestamp が無く、minimumReleaseAge を付けると常に pending になるので外す。mise lock --bump は lock 済みの版の checksum を書き換えず、exact version で固定した tool の版も変えない。版を major だけで指定した tool (.node-version の Node.js 等) は新しい版に上がるので、7 日の猶予は利用側の mise.toml の minimum_release_age と、各パッケージマネージャの設定 (npm の .npmrc の min-release-age 等) で守る。CI が green なら自動 merge する",
-      "matchUpdateTypes": [
-        "lockFileMaintenance"
+      "description": "Node.js の版は mise.toml と .node-version の両方に書くことがあるので、同じ PR で更新する。Node.js の公開日は日付だけで、Renovate は UTC の 0 時に公開されたとみなし、実際の公開から最大 1 日早く 7 日が経ったと判定するので、1 日の余裕を足す",
+      "matchDatasources": [
+        "node-version"
       ],
-      "minimumReleaseAge": null,
-      "automerge": true,
-      "automergeType": "pr"
+      "groupName": "Node.js",
+      "minimumReleaseAgeBuffer": "1 day"
     },
     {
       "description": "dope-corp/.github の preset と reusable workflow は org 内で管理するので、公開から 7 日待たずに PR にする",

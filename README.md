@@ -28,6 +28,25 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 }
 ```
 
+preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は 7 日を待たずに PR になるので、自動では merge しません。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm なら、`constraints` で npm 11.10 以上を指定し、`.npmrc` に `min-release-age=7` を書いたうえで、その manager だけを有効にします。
+
+```json
+{
+  "constraints": { "npm": ">=11.10.0" },
+  "npm": { "lockFileMaintenance": { "enabled": true } },
+  "packageRules": [
+    {
+      "description": "lock file maintenance には公開日が無く、minimumReleaseAge を付けると常に pending になるので外す。7 日の猶予は .npmrc の min-release-age で npm が守る",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "minimumReleaseAge": null,
+      "automerge": true,
+      "automergeType": "pr"
+    }
+  ]
+}
+```
+
 ### reusable workflow
 
 呼び出し側の workflow には trigger・`concurrency`・job の `permissions` を書き、本体を commit SHA で固定して呼びます。版はコメントで併記し、以後は Renovate が更新します。版の tag が指す commit SHA は `gh api repos/dope-corp/.github/commits/<tag> --jq .sha` で得られます。
