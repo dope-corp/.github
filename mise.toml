@@ -164,7 +164,7 @@ postinstall = "prek install"
 
 [settings]
 lockfile = true
-# 版を固定しない指定 (node = "26" 等) を手元の mise use / mise lock --bump がリモートの候補から解決するとき、
+# 版を固定しない指定 (node = "26" 等) を手元の mise lock / mise use 等がリモートの候補から解決するとき、
 # 公開日を取得できる版のうち公開から 7 日未満のものを選ばない。
 # Renovate がこの設定を読むかはホスティング側の設定で変わるので、Renovate の更新の猶予は renovate-preset.json の minimumReleaseAge が担う
 minimum_release_age = "7d"
