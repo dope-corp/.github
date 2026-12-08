@@ -12,6 +12,12 @@
   "pre-commit": {
     "enabled": true
   },
+  "mise": {
+    "description": "mise.lock の lock file maintenance は行わない。Renovate は lock file maintenance で上がる版ごとの公開日を検査できず、そこで実行する mise lock --bump は mise の safe mode で動くため、mise.toml の minimum_release_age も効かない。版を major だけで指定した tool (node = \"26\" 等) は、通常の更新が minimumReleaseAge の判定を通して mise.lock の版を上げる",
+    "lockFileMaintenance": {
+      "enabled": false
+    }
+  },
   "minimumReleaseAge": "7 days",
   "platformAutomerge": false,
   "schedule": [
@@ -40,7 +46,7 @@
       "automergeType": "pr"
     },
     {
-      "description": "lock file maintenance には release timestamp が無く、minimumReleaseAge を付けると常に pending になるので外す。mise lock --bump は lock 済みの版の checksum を書き換えず、exact version で固定した tool の版も変えない。版を major だけで指定した tool (.node-version の Node.js 等) は新しい版に上がるので、7 日の猶予は利用側の mise.toml の minimum_release_age と、各パッケージマネージャの設定 (npm の .npmrc の min-release-age 等) で守る。CI が green なら自動 merge する",
+      "description": "lock file maintenance には release timestamp が無く、minimumReleaseAge を付けると常に pending になるので外す。7 日の猶予は各パッケージマネージャの設定 (npm の .npmrc の min-release-age 等) で守る。CI が green なら自動 merge する",
       "matchUpdateTypes": [
         "lockFileMaintenance"
       ],
