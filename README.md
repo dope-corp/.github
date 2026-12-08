@@ -28,7 +28,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 }
 ```
 
-preset は、自動で merge する更新を公開から 7 日たった版に限ります。脆弱性の alert による更新は 7 日を待たずに PR になるので、自動では merge しません。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm なら、`constraints` で npm 11.10 以上を指定し、`.npmrc` に `min-release-age=7` を書いたうえで、その manager だけを有効にします。
+preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は 7 日を待たずに PR になるので、自動では merge しません。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm なら、`constraints` で npm 11.10 以上を指定し、`.npmrc` に `min-release-age=7` を書いたうえで、その manager だけを有効にします。
 
 ```json
 {
