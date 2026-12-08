@@ -37,6 +37,7 @@ preset は、自動で merge する更新を公開から 7 日たった版に限
   "packageRules": [
     {
       "description": "lock file maintenance には公開日が無く、minimumReleaseAge を付けると常に pending になるので外す。7 日の猶予は .npmrc の min-release-age で npm が守る",
+      "matchManagers": ["npm"],
       "matchUpdateTypes": ["lockFileMaintenance"],
       "minimumReleaseAge": null,
       "automerge": true,
