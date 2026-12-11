@@ -52,7 +52,7 @@ PR を作るのは月曜 9 時 (JST) までで、1 時間あたりの PR の数�
 preset は、利用側の `mise.toml` にある次の 2 つも更新します。
 
 - `op` (1Password CLI): mise manager が版を取る先には公開日が無いので、1Password の公式のリリース履歴ページから公開日付きで取り、7 日の猶予をかけます。
-- `[plugins]` で commit に固定した plugin (`<name> = "https://github.com/<owner>/<repo>#<commit SHA>"`): main の最新の commit への更新を単独の PR にします。plugin のコードは tool の install 時に実行され、公開日も無いので、自動では merge せず、差分を読んでから merge します。vfox の plugin を使う tool (`android-sdk`・`op` 等) は、この形で固定します。
+- `[plugins]` で commit に固定した plugin (`<name> = "https://github.com/<owner>/<repo>#<commit SHA>"`): main の最新の commit への更新を、Dependency Dashboard で承認してから単独の PR にします。plugin のコードは tool の install 時と PR の CI (`mise lock` 等) で実行され、公開日も無いので、Dashboard の項目から差分を読んで承認し、自動では merge しません。vfox の plugin を使う tool (`android-sdk`・`op` 等) は、この形で固定します。
 
 ### reusable workflow
 
