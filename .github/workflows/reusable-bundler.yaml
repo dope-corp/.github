@@ -110,14 +110,15 @@ jobs:
             specs
           end
 
-          # 版のすべての platform 版のうち、もっとも新しい公開日時を返す。Gemfile.lock の platform 版が無ければ nil
-          def latest_release_at(name, version, platform)
+          # 版のすべての platform 版のうち、もっとも新しく公開されたものの platform と公開日時を返す。
+          # Gemfile.lock の platform 版が無ければ nil
+          def newest_build(name, version, platform)
             uri = URI("https://rubygems.org/api/v1/versions/#{name}.json")
             response = Net::HTTP.get_response(uri)
             abort "failed to fetch #{uri}: HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
             entries = JSON.parse(response.body).select {|v| v["number"] == version }
             return nil unless entries.any? {|v| v["platform"] == platform }
-            entries.map {|v| Time.parse(v["created_at"]) }.max
+            entries.map {|v| [v["platform"], Time.parse(v["created_at"])] }.max_by(&:last)
           end
 
           # <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される
@@ -130,11 +131,11 @@ jobs:
             # 公開日は rubygems.org の API でしか確かめられないので、ほかの取得元 (git・別の registry 等) の版は失敗にする。
             # 取得元の URL は認証情報を含みうるので出さない (Gemfile.lock で読める)
             next "#{label}: source is not #{RUBYGEMS}; release time cannot be checked" unless from == RUBYGEMS
-            time = latest_release_at(name, version, platform)
+            newest_platform, time = newest_build(name, version, platform)
             if time.nil?
               "#{label}: release time not found on rubygems.org"
             elsif now - time < cooldown_days * 86_400
-              "#{label}: released at #{time.utc.iso8601} (newest of all platform builds of this version), less than #{cooldown_days} days ago"
+              "#{label}: newest platform build (#{newest_platform}) released at #{time.utc.iso8601}, less than #{cooldown_days} days ago"
             end
           end
 

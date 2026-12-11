@@ -108,7 +108,7 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 
 `reusable-bundler.yaml` は、Renovate の lock file maintenance のように `Gemfile.lock` だけを変える PR の gem の更新を、自動 merge の前に検証します。次を順に行います。
 
-1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。gem を入れる runner の platform はこの workflow からは分からず、bundler は `Gemfile.lock` に無い platform 版も入れうるので、版の公開日はその版のすべての platform 版のうち最も新しいもので判定する (新しく入る版は、ほかの OS 向けの platform 版の公開から `cooldown-days` 日たっていなくても失敗する)。公開日時を取れない版と、取得元が rubygems.org でない版 (git・別の registry 等) も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。新しい gem のコードが install で動く前に止めるため、最初に行う
+1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。公開日時を取れない版と、取得元が rubygems.org でない版 (git・別の registry 等) も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。リリース等のほかの job が gem を入れる runner の platform はこの workflow からは分からず、bundler は `Gemfile.lock` に無い platform 版も入れうるので、版の公開日はその版のすべての platform 版のうち最も新しいもので判定する。そのため、使う platform 版が古くても、ほかの platform 版の公開から `cooldown-days` 日たっていなければ失敗する。新しい gem のコードが install で動く前に止めるため、最初に行う
 2. `install-command` で gem を入れる
 3. `smoke-command` があれば実行し、gem が動くことを確かめる
 
