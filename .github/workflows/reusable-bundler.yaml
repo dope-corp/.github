@@ -95,16 +95,22 @@ jobs:
           abort "cooldown-days must be 0 or more" if cooldown_days.negative?
           RUBYGEMS = "https://rubygems.org/"
 
+          # エラーに出す取得元から、URL に埋め込まれた認証情報を除く
+          def without_credentials(text)
+            text.gsub(%r{//[^/@\s]*@}, "//")
+          end
+
           def locked_specs(content)
             lockfile = Bundler::LockfileParser.new(content)
-            # 取得元も含めて比べ、同じ版でも取得元が変われば新しく入る版として検査する
+            # 取得元も含めて比べ、同じ版でも取得元が変われば新しく入る版として検査する。
+            # rubygems.org 以外の取得元は、revision やオプションの変更も拾えるよう lockfile の表記全体で比べる
             specs = lockfile.specs.map do |spec|
               source = spec.source
-              from = source.is_a?(Bundler::Source::Rubygems) ? source.remotes.map(&:to_s).join(",") : source.to_s
-              [spec.name, spec.version.to_s, spec.platform.to_s, from]
+              from = source.is_a?(Bundler::Source::Rubygems) ? source.remotes.map(&:to_s).join(",") : source.to_lock
+              [spec.name, spec.version.to_s, spec.platform.to_s, from, without_credentials(source.to_s)]
             end
             # BUNDLED WITH の bundler は、bundle install が rubygems.org から取得して実行するが、specs には現れない
-            specs << ["bundler", lockfile.bundler_version.to_s, "ruby", RUBYGEMS] if lockfile.bundler_version
+            specs << ["bundler", lockfile.bundler_version.to_s, "ruby", RUBYGEMS, RUBYGEMS] if lockfile.bundler_version
             specs
           end
 
@@ -123,10 +129,10 @@ jobs:
           abort "cannot read Gemfile.lock at #{ref}" unless status.success?
           added = locked_specs(File.read("Gemfile.lock")) - locked_specs(base)
           now = Time.now
-          failures = added.filter_map do |name, version, platform, from|
+          failures = added.filter_map do |name, version, platform, from, shown|
             label = platform == "ruby" ? "#{name} #{version}" : "#{name} #{version} (#{platform})"
             # 公開日は rubygems.org の API でしか確かめられないので、ほかの取得元 (git・別の registry 等) の版は失敗にする
-            next "#{label}: source is #{from}, not #{RUBYGEMS}; release time cannot be checked" unless from == RUBYGEMS
+            next "#{label}: source is #{shown}, not #{RUBYGEMS}; release time cannot be checked" unless from == RUBYGEMS
             time = latest_release_at(name, version, platform)
             if time.nil?
               "#{label}: release time not found on rubygems.org"
