@@ -18,6 +18,13 @@
   "schedule": [
     "before 9am on monday"
   ],
+  "prHourlyLimit": 0,
+  "lockFileMaintenance": {
+    "description": "既定の schedule (before 4am on monday) では、PR を作る時間帯が上の schedule より短くなり、その間に Renovate が動かない週は PR が作られないので、上の schedule と揃える",
+    "schedule": [
+      "before 9am on monday"
+    ]
+  },
   "packageRules": [
     {
       "description": "PR が乱立しないよう、major 以外の更新は manager を問わず 1 つの PR にまとめる。major は個別 PR で人手レビューする",
@@ -54,8 +61,51 @@
         "dope-corp/.github"
       ],
       "minimumReleaseAge": null
+    },
+    {
+      "description": "mise の op (1Password CLI) は、mise manager が版の一覧を取る先に公開日が無く、minimumReleaseAge で常に止まるので使わず、公開日を読める custom.onepassword-cli で更新する",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchDepNames": [
+        "op"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "1Password CLI の公開日は日付だけで、どの時間帯の日付かも示されない。Renovate は UTC の 0 時に公開されたとみなすので、北米の日付でも実際の公開から 7 日を下回らないよう 2 日の余裕を足す",
+      "matchDatasources": [
+        "custom.onepassword-cli"
+      ],
+      "versioning": "semver",
+      "minimumReleaseAgeBuffer": "2 days"
+    },
+    {
+      "description": "mise.toml の [plugins] で commit に固定した plugin には公開日が無く、minimumReleaseAge を付けると常に止まり、同じ group の PR の自動 merge まで止める。plugin のコードは tool の install 時に実行されるので、単独の PR にして、7 日待つ代わりに差分を人がレビューして merge する",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "git-refs"
+      ],
+      "matchFileNames": [
+        "mise.toml"
+      ],
+      "groupName": null,
+      "minimumReleaseAge": null,
+      "automerge": false
     }
   ],
+  "customDatasources": {
+    "onepassword-cli": {
+      "description": "1Password CLI の公式のリリース履歴ページ。各版の build 番号の行 (title=\"<版> - build #<番号>\") の次の行に公開日 (– released <YYYY-MM-DD>) があるので、2 種類の行を順に組にする。数が揃わないとき (ページの構造が変わったとき) は組を誤らないよう何も返さない",
+      "defaultRegistryUrlTemplate": "https://app-updates.agilebits.com/product_history/CLI2",
+      "format": "plain",
+      "transformTemplates": [
+        "($builds := releases.version[$contains($, / - build #\\d+\"/)].$match($, /title=\"([^\"]+) - build #\\d+\"/).groups[0]; $dates := releases.version[$contains($, /^– released \\d{4}-\\d{2}-\\d{2}$/)].$substringAfter($, \"released \"); {\"releases\": $count($builds) = $count($dates) ? [$zip($builds, $dates)[$contains($[0], /^\\d+\\.\\d+\\.\\d+$/)].{\"version\": $[0], \"releaseTimestamp\": $[1] & \"T00:00:00Z\"}] : []})"
+      ]
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",
@@ -94,6 +144,33 @@
       ],
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "mise.toml の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する",
+      "managerFilePatterns": [
+        "/^mise\\.toml$/"
+      ],
+      "matchStrings": [
+        "\\nop = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"\\n"
+      ],
+      "depNameTemplate": "1password-cli",
+      "datasourceTemplate": "custom.onepassword-cli"
+    },
+    {
+      "customType": "regex",
+      "description": "mise.toml の [plugins] で commit に固定した plugin を、固定先の main の最新の commit に更新する",
+      "managerFilePatterns": [
+        "/^mise\\.toml$/"
+      ],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "\\n\\[plugins\\]\\n(?:[^\\[\\n].*\\n|\\n)*",
+        "(?:^|\\n)(?<depName>[a-z0-9_-]+) = \"(?<packageName>https://github\\.com/[^#\"]+)#(?<currentDigest>[a-f0-9]{40})\""
+      ],
+      "depNameTemplate": "{{{depName}}} mise plugin",
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "git-refs"
     }
   ]
 }
