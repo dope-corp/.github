@@ -49,6 +49,9 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # commitlint の既定の除外 (Merge branch ...・Revert ... 等) は手元で作る commit のためにあり、PR タイトルには当てない。
+          # 呼び出し側の commitlint の設定がこの変数を見て defaultIgnores を外す (dope-corp/template の .config/commitlint.config.mjs)
+          COMMITLINT_PR_TITLE: "1"
         run: |
           # hook は commit message のファイルを読み、# で始まる行をコメントとして捨てるので、検査されずに通ってしまう
           if [[ "${PR_TITLE}" == "#"* ]]; then
