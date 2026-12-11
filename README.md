@@ -4,13 +4,14 @@
 
 dope-corp のリポジトリが共通で使う設定です。各リポジトリは、ここの Renovate preset と reusable workflow を版を固定して参照し、Renovate の更新 PR で新しい版を取り込みます。issue・PR の雛形と `SECURITY.md` は、organization の既定として自動で適用されます。
 
-| ファイル                                                                               | 内容                                                                                                |
-| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `renovate-preset.json`                                                                 | Renovate の共通設定                                                                                 |
-| `.github/workflows/reusable-gitleaks.yaml`                                             | 履歴全体の secret スキャン                                                                          |
-| `.github/workflows/reusable-pr-title.yaml`                                             | PR タイトル (と squash merge の commit title) を commitlint で検査する                              |
-| `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする |
-| `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                |
+| ファイル                                                                               | 内容                                                                                                         |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `renovate-preset.json`                                                                 | Renovate の共通設定                                                                                          |
+| `.github/workflows/reusable-gitleaks.yaml`                                             | 履歴全体の secret スキャン                                                                                   |
+| `.github/workflows/reusable-pr-title.yaml`                                             | PR タイトル (と squash merge の commit title) を commitlint で検査する                                       |
+| `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする          |
+| `.github/workflows/reusable-bundler.yaml`                                              | bundler を使うリポジトリで、`Gemfile.lock` に新しく入る gem の公開日を確かめ、gem を入れて動くことを確かめる |
+| `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                         |
 
 新しいリポジトリは [dope-corp/template](https://github.com/dope-corp/template) から作り、下の「使い方」に従ってここを参照します。
 
@@ -83,26 +84,46 @@ jobs:
       mise-version: 2026.11.8
 ```
 
-| workflow                     | 呼び出し側の trigger                                               | 呼び出し側の job の `permissions`                  | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
-| ---------------------------- | ------------------------------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------- |
-| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                               | `contents: read`                                   | `gitleaks`                                           |
-| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]` | `contents: read`                                   | `prek`                                               |
-| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                  | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
+| workflow                     | 呼び出し側の trigger                                                                                     | 呼び出し側の job の `permissions`                  | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                     | `contents: read`                                   | `gitleaks`                                           |
+| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                       | `contents: read`                                   | `prek`                                               |
+| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                        | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
+| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow | `contents: read`                                   | `ruby`                                               |
 
 本体は呼び出し側の `mise.toml` と `mise.lock` でツールを入れるので、上の列のツールを `[tools]` に固定して `mise.lock` に含めます (dope-corp/template から作ったリポジトリでは固定済み)。
 
 共通の入力です。
 
-| 入力           | 内容                                                                                                                                                                                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runs-on`      | job の `runs-on` に渡す値の JSON。既定は `"ubuntu-latest"`。self-hosted runner では `'"self-hosted"'` とし、OS やアーキテクチャのラベルを足さない。どの workflow も OS に依らないので、ラベルを足すと、そのラベルを持つ runner の空きを待つだけになる |
-| `mise-version` | mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使うので、実行の時期や runner で版が変わる。揃えるときは指定する                                                                                          |
+| 入力           | 内容                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `runs-on`      | job の `runs-on` に渡す値の JSON。既定は `"ubuntu-latest"`。self-hosted runner では `'"self-hosted"'` とし、OS やアーキテクチャのラベルを足さない。OS に依らない workflow では、ラベルを足すと、そのラベルを持つ runner の空きを待つだけになる。`reusable-bundler.yaml` には、gem の native extension のビルドに要る OS の runner (iOS の fastlane なら `'["self-hosted", "macOS"]'`) を指定する |
+| `mise-version` | mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使うので、実行の時期や runner で版が変わる。揃えるときは指定する                                                                                                                                                                                                                                     |
 
 self-hosted runner では、PR のコード (`mise.toml` で入れるツールや pre-commit の hook) が自前の機器とネットワークの中で動き、job の実行中にそこから届く資格情報や内部のサービスに触れられます。その機器とネットワークは、job ごとに runner を作り直しても、同じ runner を使えるほかのリポジトリと共有されます。作り直さない runner では、さらにディスクと状態が job の後も残るので、そのコードを動かした跡が同じ runner の後の job にも影響しえます。そのため self-hosted runner は、外部の人の PR で workflow が動かず、その runner を使えるリポジトリのすべてに同じ人たちが書き込めるときだけ使います。それ以外は GitHub-hosted runner を使います。
 
 check の名前は `<呼び出し側の job の name> / <本体の job の name>` (例: `gitleaks / gitleaks`) になるので、ruleset の required checks にはこの名前で書きます。`.github/jactionlint.yaml` では、`forbidden-uses` の `allow` に `dope-corp/.github/.github/workflows/*` を足し (リポジトリ名だけでは通らない)、`required-checks` には書きません。jactionlint は別リポジトリの reusable workflow の中を確かめられず、書くと `unreachable-required-check` で失敗するためです (jactionlint 2.6.0 で確認)。
 
 `reusable-pr-title.yaml` は、呼び出し側の `.pre-commit-config.yaml` にある commitlint の `commit-msg` hook (`id: commitlint`) が入れた commitlint で、`.config/commitlint.config.mjs` の規則を使って、PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを検査します。hook の `entry`・`args` は使いません。hook は dope-corp/template と同じく `language: node` で commitlint を入れる形にし、`mise.toml` で prek 0.4.13 以上 (`prek exec` を使うため) を固定します。手元の commit と違い、`Merge branch ...`・`Revert ...` 等も commitlint の既定の除外 (`defaultIgnores`) を外して検査します。除外は workflow が外すので、呼び出し側の設定に `defaultIgnores` を書く必要はありません。
+
+`reusable-bundler.yaml` は、Renovate の lock file maintenance のように `Gemfile.lock` だけを変える PR の gem の更新を、自動 merge の前に検証します。次を順に行います。
+
+1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。公開日時を取れない版と、取得元が rubygems.org でない版 (git・別の registry 等) も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。新しい gem のコードが install で動く前に止めるため、最初に行う
+2. `install-command` で gem を入れる
+3. `smoke-command` があれば実行し、gem が動くことを確かめる
+
+job 全体に `BUNDLE_FROZEN=true` を設定し (呼び出し側の `.bundle/config` がこれを打ち消していれば失敗する)、`Gemfile.lock` と合わない Gemfile を再解決せずに失敗させ、`bundle exec` も `Gemfile.lock` を書き換えずに動かします。入力は、共通の入力のほかに次のものがあります。
+
+| 入力                | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `working-directory` | `Gemfile` と `Gemfile.lock` があるディレクトリ (必須)。コマンドもここで実行する                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `install-command`   | gem を入れるコマンド (必須)。`BUNDLE_FROZEN` を打ち消さない (`.bundle/config` や `BUNDLE_APP_CONFIG` で frozen を外さない) こと。外すと、公開日を確かめていない版で再解決されうる。リリース等のほかの workflow と同じコマンド (mise の task 等) にすると、ここで検証した bundler と gem の版がそのまま使われる。gem が揃った runner では `bundle check` が手元の bundler で通り、`BUNDLED WITH` の版の bundler を取得しないので、`bundle install` を常に実行し、`bundle exec` が動かす bundler の版を `BUNDLED WITH` と比べて、違えば失敗させる |
+| `smoke-command`     | gem を入れた後に実行するコマンド (例: `mise exec ruby -- bundle exec fastlane --version`)。空なら実行しない                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `cooldown-days`     | 公開から求める日数 (既定 7)。Gemfile の `cooldown` と揃える                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+上の表の `paths` は、check を ruleset の required checks にしない前提です。`paths` を絞ると対象外の PR ではこの workflow が起動しないので、required checks にすると、その PR は check が pending のまま merge できません。required checks にするときは `paths` を絞らずに起動し、公開から 7 日未満の修正版を入れる PR は ruleset の bypass で merge します。
+
+job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: ruby`) ので、コマンドは `ruby` 以外の mise のツールを使えません。公開から 7 日未満の修正版を入れる脆弱性の修正 (Dependabot security updates 等) では 1. が失敗します。これらは自動では merge されないので、内容を確かめて手で merge します。
 
 `reusable-claude-sweep.yaml` は、`secrets` で `CLAUDE_CODE_OAUTH_TOKEN` を受け取ります。レビューの起点は呼び出し側の workflow の前回成功した run なので、ほかの job を持たない専用の workflow から呼びます。default branch 以外の手動実行ではレビューしません。Claude (model は Opus) に事前に許可するコマンドは、差分と既存の issue を読むものだけです。Claude は指摘を JSON で返し、issue は Claude を動かさない後続の job が起票します。Claude の job の `GITHUB_TOKEN` は issue を読めるだけで、書けません。public リポジトリでは、悪用できる脆弱性の中身を issue に書かず、非公開での確認が要ることだけを起票します。gh は runner のものではなく、呼び出し側の `mise.toml` で固定した版を使います。
 
