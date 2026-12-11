@@ -70,6 +70,8 @@ jobs:
           # ruby だけなら毎回取得する方が速い
           cache: false
           install_args: ruby
+          # defaults.run.working-directory は run の step にだけ効くので、ruby の版もこのディレクトリの mise の設定で決める
+          working_directory: ${{ inputs.working-directory }}
 
       # 新しい gem のコードを install で動かす前に、Gemfile.lock に新しく入る gem と BUNDLED WITH の bundler の版が
       # 公開から cooldown-days 日たっていることを rubygems.org の API で確かめる。
@@ -90,14 +92,19 @@ jobs:
           require "time"
 
           ref, cooldown_days = ARGV[0], Integer(ARGV[1])
+          abort "cooldown-days must be 0 or more" if cooldown_days.negative?
+          RUBYGEMS = "https://rubygems.org/"
 
           def locked_specs(content)
             lockfile = Bundler::LockfileParser.new(content)
-            specs = lockfile.specs
-              .select {|spec| spec.source.is_a?(Bundler::Source::Rubygems) }
-              .map {|spec| [spec.name, spec.version.to_s, spec.platform.to_s] }
+            # 取得元も含めて比べ、同じ版でも取得元が変われば新しく入る版として検査する
+            specs = lockfile.specs.map do |spec|
+              source = spec.source
+              from = source.is_a?(Bundler::Source::Rubygems) ? source.remotes.map(&:to_s).join(",") : source.to_s
+              [spec.name, spec.version.to_s, spec.platform.to_s, from]
+            end
             # BUNDLED WITH の bundler は、bundle install が rubygems.org から取得して実行するが、specs には現れない
-            specs << ["bundler", lockfile.bundler_version.to_s, "ruby"] if lockfile.bundler_version
+            specs << ["bundler", lockfile.bundler_version.to_s, "ruby", RUBYGEMS] if lockfile.bundler_version
             specs
           end
 
@@ -116,8 +123,10 @@ jobs:
           abort "cannot read Gemfile.lock at #{ref}" unless status.success?
           added = locked_specs(File.read("Gemfile.lock")) - locked_specs(base)
           now = Time.now
-          failures = added.filter_map do |name, version, platform|
+          failures = added.filter_map do |name, version, platform, from|
             label = platform == "ruby" ? "#{name} #{version}" : "#{name} #{version} (#{platform})"
+            # 公開日は rubygems.org の API でしか確かめられないので、ほかの取得元 (git・別の registry 等) の版は失敗にする
+            next "#{label}: source is #{from}, not #{RUBYGEMS}; release time cannot be checked" unless from == RUBYGEMS
             time = latest_release_at(name, version, platform)
             if time.nil?
               "#{label}: release time not found on rubygems.org"
@@ -133,13 +142,27 @@ jobs:
           end
           RUBY
 
+      # 呼び出し元の .bundle/config の設定は環境変数より優先されるので、BUNDLE_FROZEN を打ち消していないことを確かめる。
+      # frozen でないと、install が Gemfile.lock を再解決し、公開日を確かめていない版を入れうる
+      - name: Check bundler frozen setting
+        run: |
+          if ! mise exec ruby -- ruby -rbundler -e 'exit(Bundler.settings[:frozen] ? 0 : 1)'; then
+            echo "::error::bundler is not frozen (check BUNDLE_FROZEN in .bundle/config)"
+            exit 1
+          fi
+
       - name: Install gems
         env:
           INSTALL_COMMAND: ${{ inputs.install-command }}
-        run: bash -c "${INSTALL_COMMAND}"
+        run: |
+          if [[ -z "${INSTALL_COMMAND//[[:space:]]/}" ]]; then
+            echo "::error::install-command is empty"
+            exit 1
+          fi
+          bash -euo pipefail -c "${INSTALL_COMMAND}"
 
       - name: Run smoke command
         if: ${{ inputs.smoke-command != '' }}
         env:
           SMOKE_COMMAND: ${{ inputs.smoke-command }}
-        run: bash -c "${SMOKE_COMMAND}"
+        run: bash -euo pipefail -c "${SMOKE_COMMAND}"

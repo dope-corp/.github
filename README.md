@@ -108,11 +108,11 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 
 `reusable-bundler.yaml` は、Renovate の lock file maintenance のように `Gemfile.lock` だけを変える PR の gem の更新を、自動 merge の前に検証します。次を順に行います。
 
-1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。公開日時を取れない版も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。新しい gem のコードが install で動く前に止めるため、最初に行う
+1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。公開日時を取れない版と、取得元が rubygems.org でない版 (git・別の registry 等) も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。新しい gem のコードが install で動く前に止めるため、最初に行う
 2. `install-command` で gem を入れる
 3. `smoke-command` があれば実行し、gem が動くことを確かめる
 
-job 全体に `BUNDLE_FROZEN=true` を設定し、`Gemfile.lock` と合わない Gemfile を再解決せずに失敗させ、`bundle exec` も `Gemfile.lock` を書き換えずに動かします。入力は、共通の入力のほかに次のものがあります。
+job 全体に `BUNDLE_FROZEN=true` を設定し (呼び出し側の `.bundle/config` がこれを打ち消していれば失敗する)、`Gemfile.lock` と合わない Gemfile を再解決せずに失敗させ、`bundle exec` も `Gemfile.lock` を書き換えずに動かします。入力は、共通の入力のほかに次のものがあります。
 
 | 入力                | 内容                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -120,6 +120,8 @@ job 全体に `BUNDLE_FROZEN=true` を設定し、`Gemfile.lock` と合わない
 | `install-command`   | gem を入れるコマンド (必須)。リリース等のほかの workflow と同じコマンド (mise の task 等) にすると、ここで検証した bundler と gem の版がそのまま使われる。gem が揃った runner では `bundle check` が手元の bundler で通り、`BUNDLED WITH` の版の bundler を取得しないので、`bundle install` を常に実行し、`bundle exec` が動かす bundler の版を `BUNDLED WITH` と比べて、違えば失敗させる |
 | `smoke-command`     | gem を入れた後に実行するコマンド (例: `mise exec ruby -- bundle exec fastlane --version`)。空なら実行しない                                                                                                                                                                                                                                                                               |
 | `cooldown-days`     | 公開から求める日数 (既定 7)。Gemfile の `cooldown` と揃える                                                                                                                                                                                                                                                                                                                               |
+
+呼び出し側で `paths` を絞ると、対象外の PR ではこの workflow が起動しないので、check を ruleset の required checks にすると、その PR は check が pending のまま merge できません。required checks にするときは `paths` を絞らずに起動します。
 
 job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: ruby`) ので、コマンドは `ruby` 以外の mise のツールを使えません。公開から 7 日未満の修正版を入れる脆弱性の修正 (Dependabot security updates 等) では 1. が失敗します。これらは自動では merge されないので、内容を確かめて手で merge します。
 
