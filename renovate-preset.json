@@ -81,7 +81,7 @@
       "minimumReleaseAgeBuffer": "2 days"
     },
     {
-      "description": "mise.toml の [plugins] で commit に固定した plugin には公開日が無く、minimumReleaseAge を付けると常に止まり、同じ group の PR の自動 merge まで止める。plugin のコードは tool の install 時に実行され、PR の CI (mise lock 等) でも動くので、Dependency Dashboard で差分を読んで承認してから単独の PR にし、自動 merge しない",
+      "description": "mise.toml の [plugins] で commit に固定した plugin には公開日が無く、minimumReleaseAge を付けると常に止まり、同じ group の PR の自動 merge まで止める。plugin のコードは tool の install 時に実行され、PR の CI (mise lock 等) でも動くので、Dependency Dashboard で差分を読んで承認してから単独の PR にし、自動 merge しない。承認はブランチ名で照合されるので、ブランチ名に更新先の commit SHA を入れ、承認した後に upstream が進んでも別の承認を求める",
       "matchManagers": [
         "custom.regex"
       ],
@@ -94,16 +94,17 @@
       "groupName": null,
       "minimumReleaseAge": null,
       "dependencyDashboardApproval": true,
+      "branchTopic": "{{{depNameSanitized}}}-{{{newDigest}}}",
       "automerge": false
     }
   ],
   "customDatasources": {
     "onepassword-cli": {
-      "description": "1Password CLI の公式のリリース履歴ページ。各版の build 番号の行 (title=\"<版> - build #<番号>\") のすぐ次の行に公開日 (– released <YYYY-MM-DD>) がある。2 種類の行だけを残した並びで隣り合うものを組にし、公開日の行が続かない版は除く",
+      "description": "1Password CLI の公式のリリース履歴ページ。版ごとの <article> の中で、build 番号の行 (title=\"<版> - build #<番号>\") のすぐ次の行に公開日 (– released <YYYY-MM-DD>) がある。<article> の行・build 番号の行・公開日の行だけを残した並びで、build 番号の行のすぐ次が公開日の行のときだけ組にするので、別の版の公開日が付かない",
       "defaultRegistryUrlTemplate": "https://app-updates.agilebits.com/product_history/CLI2",
       "format": "plain",
       "transformTemplates": [
-        "($lines := releases.version[$contains($, / - build #\\d+\"/) or $contains($, /^– released /)]; {\"releases\": [$lines#$i[$contains($, / - build #\\d+\"/)].($version := $match($, /title=\"(\\d+\\.\\d+\\.\\d+) - build #\\d+\"/).groups[0]; $date := $match($lines[$i + 1], /^– released (\\d{4}-\\d{2}-\\d{2})$/).groups[0]; $version and $date ? {\"version\": $version, \"releaseTimestamp\": $date & \"T00:00:00Z\"})]})"
+        "($lines := releases.version[$contains($, /^<article /) or $contains($, / - build #\\d+\"/) or $contains($, /^– released /)]; {\"releases\": [$lines#$i[$contains($, / - build #\\d+\"/)].($version := $match($, /title=\"(\\d+\\.\\d+\\.\\d+) - build #\\d+\"/).groups[0]; $date := $match($lines[$i + 1], /^– released (\\d{4}-\\d{2}-\\d{2})$/).groups[0]; $version and $date ? {\"version\": $version, \"releaseTimestamp\": $date & \"T00:00:00Z\"})]})"
       ]
     }
   },
@@ -148,13 +149,13 @@
     },
     {
       "customType": "regex",
-      "description": "mise.toml の [tools] の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する",
+      "description": "mise.toml の [tools] の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する。inline table は version が先頭のキーのときだけ読む (後ろのキーの文字列の中の version = を読まないため)",
       "managerFilePatterns": [
         "/^mise\\.toml$/"
       ],
       "matchStrings": [
         "(?:^|\\n)[ \\t]*\\[tools\\][^\\n]*(?:\\n[ \\t]*(?:[^\\[\\s][^\\n]*)?)*",
-        "(?:^|\\n)[ \\t]*op[ \\t]*=[ \\t]*(?:\\{[^}\\n]*version[ \\t]*=[ \\t]*)?\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "(?:^|\\n)[ \\t]*op[ \\t]*=[ \\t]*(?:\\{[ \\t]*version[ \\t]*=[ \\t]*)?\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "matchStringsStrategy": "recursive",
       "depNameTemplate": "1password-cli",
