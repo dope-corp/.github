@@ -77,7 +77,8 @@ jobs:
       # 公開から cooldown-days 日たっていることを rubygems.org の API で確かめる。
       # Gemfile の source の cooldown は、bundler が公開日時を取れない版 (compact index が使えず full index に
       # fallback したとき等) を除外しないので、独立に確かめ、公開日時を取れない版も失敗にする。
-      # Gemfile.lock の PLATFORMS に無い platform の runner では、bundler が同じ版の別の platform 版を入れうるので、
+      # Gemfile.lock の PLATFORMS に無い platform の runner では、bundler が同じ版の別の platform 版を入れうる。
+      # gem を入れる runner (リリースの job 等) の platform はこの job からは分からないので、この runner の platform に絞らず、
       # その版のすべての platform 版のうち、もっとも新しい公開日で判定する
       - name: Check gem release age
         env:
@@ -95,11 +96,6 @@ jobs:
           abort "cooldown-days must be 0 or more" if cooldown_days.negative?
           RUBYGEMS = "https://rubygems.org/"
 
-          # エラーに出す取得元から、URL に埋め込まれた認証情報を除く
-          def without_credentials(text)
-            text.gsub(%r{//[^/@\s]*@}, "//")
-          end
-
           def locked_specs(content)
             lockfile = Bundler::LockfileParser.new(content)
             # 取得元も含めて比べ、同じ版でも取得元が変われば新しく入る版として検査する。
@@ -107,10 +103,10 @@ jobs:
             specs = lockfile.specs.map do |spec|
               source = spec.source
               from = source.is_a?(Bundler::Source::Rubygems) ? source.remotes.map(&:to_s).join(",") : source.to_lock
-              [spec.name, spec.version.to_s, spec.platform.to_s, from, without_credentials(source.to_s)]
+              [spec.name, spec.version.to_s, spec.platform.to_s, from]
             end
             # BUNDLED WITH の bundler は、bundle install が rubygems.org から取得して実行するが、specs には現れない
-            specs << ["bundler", lockfile.bundler_version.to_s, "ruby", RUBYGEMS, RUBYGEMS] if lockfile.bundler_version
+            specs << ["bundler", lockfile.bundler_version.to_s, "ruby", RUBYGEMS] if lockfile.bundler_version
             specs
           end
 
@@ -129,15 +125,16 @@ jobs:
           abort "cannot read Gemfile.lock at #{ref}" unless status.success?
           added = locked_specs(File.read("Gemfile.lock")) - locked_specs(base)
           now = Time.now
-          failures = added.filter_map do |name, version, platform, from, shown|
+          failures = added.filter_map do |name, version, platform, from|
             label = platform == "ruby" ? "#{name} #{version}" : "#{name} #{version} (#{platform})"
-            # 公開日は rubygems.org の API でしか確かめられないので、ほかの取得元 (git・別の registry 等) の版は失敗にする
-            next "#{label}: source is #{shown}, not #{RUBYGEMS}; release time cannot be checked" unless from == RUBYGEMS
+            # 公開日は rubygems.org の API でしか確かめられないので、ほかの取得元 (git・別の registry 等) の版は失敗にする。
+            # 取得元の URL は認証情報を含みうるので出さない (Gemfile.lock で読める)
+            next "#{label}: source is not #{RUBYGEMS}; release time cannot be checked" unless from == RUBYGEMS
             time = latest_release_at(name, version, platform)
             if time.nil?
               "#{label}: release time not found on rubygems.org"
             elsif now - time < cooldown_days * 86_400
-              "#{label}: released at #{time.utc.iso8601}, less than #{cooldown_days} days ago"
+              "#{label}: released at #{time.utc.iso8601} (newest of all platform builds of this version), less than #{cooldown_days} days ago"
             end
           end
 
