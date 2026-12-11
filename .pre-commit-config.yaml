@@ -20,7 +20,9 @@ repos:
         name: check toml (mise.lock)
         types: [text]
         files: (^|/)mise\.lock$
+      # 既定では staged の追加だけを見て、CI の mise run pre-commit では何も検査しないので、追加か変更かを問わず渡したファイルを検査する
       - id: check-added-large-files
+        args: [--enforce-all]
       # 派生リポジトリを macOS / Windows でも checkout できるようにする
       - id: check-case-conflict
       - id: check-illegal-windows-names
