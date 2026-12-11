@@ -1,6 +1,7 @@
 name: PR title (reusable)
 
-# 呼び出し元の .pre-commit-config.yaml にある commitlint の commit-msg hook (id: commitlint) で PR タイトルを検査する。
+# 呼び出し元の .pre-commit-config.yaml にある commitlint の commit-msg hook (id: commitlint) の環境と、
+# .config/commitlint.config.mjs の規則で PR タイトルを検査する。
 # pull_request の edited・synchronize でも呼ぶ前提 (タイトルの変更と、head の commit ごとに付く required check のため)
 on:
   workflow_call:
@@ -49,17 +50,14 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          # commitlint の既定の除外 (Merge branch ...・Revert ... 等) は手元で作る commit のためにあり、PR タイトルには当てない。
-          # 呼び出し側の commitlint の設定がこの変数を見て defaultIgnores を外す (dope-corp/template の .config/commitlint.config.mjs)
-          COMMITLINT_PR_TITLE: "1"
         run: |
-          # hook は commit message のファイルを読み、# で始まる行をコメントとして捨てるので、検査されずに通ってしまう
-          if [[ "${PR_TITLE}" == "#"* ]]; then
-            echo "PR title must not start with '#': ${PR_TITLE}" >&2
-            exit 1
-          fi
-          printf '%s\n' "${PR_TITLE}" > "${RUNNER_TEMP}/pr-title.txt"
-          printf '%s (#%s)\n' "${PR_TITLE}" "${PR_NUMBER}" > "${RUNNER_TEMP}/squash-title.txt"
-          for f in pr-title.txt squash-title.txt; do
-            mise exec prek -- prek run commitlint --stage commit-msg --commit-msg-filename "${RUNNER_TEMP}/${f}"
+          # 呼び出し元の設定を引き継ぎ、Merge branch ...・Revert ... 等を検査しない既定の除外だけを外す。
+          # この除外は手元の git merge・git revert の commit のためにあり、squash merge の commit title になる PR タイトルには当てない。
+          # extends の相対パスはこのファイルの位置から解決されるので、元の設定と同じディレクトリに置く
+          config=.config/commitlint.pr-title.mjs
+          echo 'export default { extends: ["./commitlint.config.mjs"], defaultIgnores: false };' > "${config}"
+          # hook の entry (--edit) で commit message のファイルとして渡すと、# 等で始まる行がコメントとして捨てられ、
+          # そうしたタイトルが検査されずに通るので、hook の環境の commitlint に標準入力で渡す
+          for title in "${PR_TITLE}" "${PR_TITLE} (#${PR_NUMBER})"; do
+            printf '%s\n' "${title}" | mise exec prek -- prek exec commitlint -- commitlint --config "${config}"
           done
