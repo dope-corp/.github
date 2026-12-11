@@ -1,0 +1,145 @@
+name: bundler (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: job の runs-on に渡す値を JSON で書く (例 "ubuntu-latest"、["self-hosted", "macOS"])
+        type: string
+        default: '"ubuntu-latest"'
+      mise-version:
+        description: mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使う
+        type: string
+        default: ""
+      working-directory:
+        description: Gemfile と Gemfile.lock があるディレクトリ (リポジトリのルートからのパス)
+        type: string
+        required: true
+      cooldown-days:
+        description: Gemfile.lock に新しく入る gem の版に求める、公開からの日数。Gemfile の source の cooldown と揃える
+        type: number
+        default: 7
+      install-command:
+        description: working-directory で実行して gem を入れるコマンド (例 mise run install-gems)。リリース等のほかの workflow と同じコマンドにすると、ここで検証した bundler と gem の版がそのまま使われる。Gemfile.lock の BUNDLED WITH の bundler を取得できなければ失敗させる
+        type: string
+        required: true
+      smoke-command:
+        description: gem を入れた後に working-directory で実行し、gem が動くことを確かめるコマンド (例 mise exec ruby -- bundle exec fastlane --version)。空なら実行しない
+        type: string
+        default: ""
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bundler:
+    name: bundler
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 20
+    env:
+      # 呼び出し元の mise.toml の hook (postinstall 等) は ruby 以外のツールを前提にしうるので動かさない
+      MISE_NO_HOOKS: "1"
+      # mise run / mise exec は mise.toml の全ツールを解決しようとするので、この job が入れる ruby に限る
+      MISE_ENABLE_TOOLS: ruby
+      # Gemfile.lock と合わない Gemfile を再解決せずに失敗させ、bundle exec も Gemfile.lock を書き換えずにその版で動かす
+      BUNDLE_FROZEN: "true"
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # 比べる元 (PR の base) の Gemfile.lock を git show で読むため、履歴を取得する
+          fetch-depth: 0
+
+      # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある
+      - name: Install mise
+        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          version: ${{ inputs.mise-version }}
+          # cache は runner に残ったツールまで含めて mise のディレクトリ全体を save / restore し、大きなツールがあると timeout する。
+          # ruby だけなら毎回取得する方が速い
+          cache: false
+          install_args: ruby
+
+      # 新しい gem のコードを install で動かす前に、Gemfile.lock に新しく入る gem と BUNDLED WITH の bundler の版が
+      # 公開から cooldown-days 日たっていることを rubygems.org の API で確かめる。
+      # Gemfile の source の cooldown は、bundler が公開日時を取れない版 (compact index が使えず full index に
+      # fallback したとき等) を除外しないので、独立に確かめ、公開日時を取れない版も失敗にする。
+      # Gemfile.lock の PLATFORMS に無い platform の runner では、bundler が同じ版の別の platform 版を入れうるので、
+      # その版のすべての platform 版のうち、もっとも新しい公開日で判定する
+      - name: Check gem release age
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}
+          COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
+        run: |
+          mise exec ruby -- ruby - "${BASE_REF}" "${COOLDOWN_DAYS}" <<'RUBY'
+          require "bundler"
+          require "json"
+          require "net/http"
+          require "open3"
+          require "time"
+
+          ref, cooldown_days = ARGV[0], Integer(ARGV[1])
+
+          def locked_specs(content)
+            lockfile = Bundler::LockfileParser.new(content)
+            specs = lockfile.specs
+              .select {|spec| spec.source.is_a?(Bundler::Source::Rubygems) }
+              .map {|spec| [spec.name, spec.version.to_s, spec.platform.to_s] }
+            # BUNDLED WITH の bundler は、bundle install が rubygems.org から取得して実行するが、specs には現れない
+            specs << ["bundler", lockfile.bundler_version.to_s, "ruby"] if lockfile.bundler_version
+            specs
+          end
+
+          # 版のすべての platform 版のうち、もっとも新しい公開日時を返す。Gemfile.lock の platform 版が無ければ nil
+          def latest_release_at(name, version, platform)
+            uri = URI("https://rubygems.org/api/v1/versions/#{name}.json")
+            response = Net::HTTP.get_response(uri)
+            abort "failed to fetch #{uri}: HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+            entries = JSON.parse(response.body).select {|v| v["number"] == version }
+            return nil unless entries.any? {|v| v["platform"] == platform }
+            entries.map {|v| Time.parse(v["created_at"]) }.max
+          end
+
+          # <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される
+          base, status = Open3.capture2("git", "show", "#{ref}:./Gemfile.lock")
+          abort "cannot read Gemfile.lock at #{ref}" unless status.success?
+          added = locked_specs(File.read("Gemfile.lock")) - locked_specs(base)
+          now = Time.now
+          failures = added.filter_map do |name, version, platform|
+            label = platform == "ruby" ? "#{name} #{version}" : "#{name} #{version} (#{platform})"
+            time = latest_release_at(name, version, platform)
+            if time.nil?
+              "#{label}: release time not found on rubygems.org"
+            elsif now - time < cooldown_days * 86_400
+              "#{label}: released at #{time.utc.iso8601}, less than #{cooldown_days} days ago"
+            end
+          end
+
+          puts "checked #{added.size} added gem version(s) against #{ref}"
+          unless failures.empty?
+            failures.each {|f| warn "::error::#{f}" }
+            exit 1
+          end
+          RUBY
+
+      - name: Install gems
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: bash -c "${INSTALL_COMMAND}"
+
+      - name: Run smoke command
+        if: ${{ inputs.smoke-command != '' }}
+        env:
+          SMOKE_COMMAND: ${{ inputs.smoke-command }}
+        run: bash -c "${SMOKE_COMMAND}"
