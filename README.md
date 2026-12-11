@@ -47,6 +47,13 @@ preset は、自動で merge する更新を公開から 7 日たった版に限
 }
 ```
 
+PR を作るのは月曜 9 時 (JST) までで、1 時間あたりの PR の数は制限しません。GitHub App の Renovate はこの時間帯に 1〜2 回しか動かない週があり、制限があると、その週の PR の一部 (最後に回る lock file maintenance 等) が作られないためです。
+
+preset は、利用側の `mise.toml` にある次の 2 つも更新します。v1 系から上げる PR (major なので自動では merge されない) では、同じ PR で、リポジトリ側にある `op` の旧来の設定 (`customDatasources` の `onepassword-cli`、`custom.onepassword-cli` の rule と manager、mise manager の `op` を無効にする rule) と、`[plugins]` を更新する独自の manager と rule を消します。残すと preset の設定を上書きし、`op` の版を取れなくなったり、同じ plugin の PR が 2 つできたりします。
+
+- `op` (1Password CLI): mise manager が版を取る先には公開日が無いので、1Password の公式のリリース履歴ページから公開日付きで取り、7 日の猶予をかけます。
+- `[plugins]` で commit に固定した plugin (`<name> = "https://github.com/<owner>/<repo>#<commit SHA>"`): main の最新の commit への更新を、Dependency Dashboard で承認してから単独の PR にします。plugin のコードは tool の install 時と PR の CI (`mise lock` 等) で実行され、公開日も無いので、Dashboard の項目から差分を読んで承認し、自動では merge しません。承認は更新先の commit ごとで、PR を merge する前に plugin の main が進むと、新しい commit の承認を求められます。古い PR は、そのブランチに手を加えていなければ Renovate が閉じ、手を加えていれば残ります。vfox の plugin を使う tool (`android-sdk`・`op` 等) は、この形で固定します。
+
 ### reusable workflow
 
 呼び出し側の workflow には trigger・`concurrency`・job の `permissions` を書き、本体を commit SHA で固定して呼びます。版はコメントで併記し、以後は Renovate が更新します。版の tag が指す commit SHA は `gh api repos/dope-corp/.github/commits/<tag> --jq .sha` で得られます。
