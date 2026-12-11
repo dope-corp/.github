@@ -154,7 +154,7 @@
         "/^mise\\.toml$/"
       ],
       "matchStrings": [
-        "(?:^|\\n)[ \\t]*\\[tools\\][^\\n]*(?:\\n[ \\t]*(?:[^\\[\\s][^\\n]*)?)*",
+        "(?:^|\\n)[ \\t]*\\[[ \\t]*tools[ \\t]*\\][^\\n]*(?:\\n[ \\t\\r]*(?:[^\\[\\s][^\\n]*)?)*",
         "(?:^|\\n)[ \\t]*op[ \\t]*=[ \\t]*(?:\\{[ \\t]*version[ \\t]*=[ \\t]*)?\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "matchStringsStrategy": "recursive",
@@ -169,7 +169,7 @@
       ],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
-        "(?:^|\\n)[ \\t]*\\[plugins\\][^\\n]*(?:\\n[ \\t]*(?:[^\\[\\s][^\\n]*)?)*",
+        "(?:^|\\n)[ \\t]*\\[[ \\t]*plugins[ \\t]*\\][^\\n]*(?:\\n[ \\t\\r]*(?:[^\\[\\s][^\\n]*)?)*",
         "(?:^|\\n)[ \\t]*(?<depName>[A-Za-z0-9_-]+)[ \\t]*=[ \\t]*\"(?<packageName>https://github\\.com/[^#\"]+)#(?<currentDigest>[a-f0-9]{40})\""
       ],
       "depNameTemplate": "{{{depName}}} mise plugin",
