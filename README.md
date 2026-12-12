@@ -153,7 +153,7 @@ tag を CI で作らないのは、`GITHUB_TOKEN` が `workflows` 権限を持�
 
 ## このリポジトリの開発
 
-ツール・git hook・CI の構成はテンプレートと同じです。セットアップと検査は [dope-corp/template の README](https://github.com/dope-corp/template#readme) を参照してください。
+ツール・git hook・CI の構成は dope-corp/template を元にしています。セットアップと検査は [dope-corp/template の README](https://github.com/dope-corp/template#readme) を、作成後にテンプレートへ入った変更の取り込みは同じ README の「[template との同期](https://github.com/dope-corp/template#template-との同期)」を参照してください。
 
 ## タスク
 
@@ -178,11 +178,5 @@ README.md のタスク一覧を mise.toml から生成し直す
 - **Usage:** `release`
 
 preset と reusable workflow の変更を merge した後に、main に次の版の tag と GitHub Release を作る
-
-## `template-diff`
-
-- **Usage:** `template-diff`
-
-共通ファイルを dope-corp/template の main と比べて差分を表示する
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->
