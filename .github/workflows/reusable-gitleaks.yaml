@@ -8,7 +8,7 @@ on:
         type: string
         default: '"ubuntu-latest"'
       mise-version:
-        description: mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使う
+        description: mise 本体の版。空なら、runner に残った版か、公開から 7 日たった最新版を使う
         type: string
         default: ""
 
@@ -41,6 +41,8 @@ jobs:
         uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           version: ${{ inputs.mise-version }}
+          # version が空のときも、preset と同じく公開から 7 日たった版に限る
+          minimum_release_age: 7d
           # cache は runner に残ったツールまで含めて mise のディレクトリ全体を save / restore し、大きなツールがあると timeout する。
           # gitleaks だけなら毎回取得する方が速い
           cache: false

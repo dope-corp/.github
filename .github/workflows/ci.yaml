@@ -36,6 +36,9 @@ jobs:
       # mise.lock があると --locked で install するので、mise.toml と食い違えばここで失敗する
       - name: Install mise
         uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          # renovate: depName=jdx/mise
+          version: 2026.12.3
 
       - name: Run prek
         run: mise run pre-commit
@@ -59,3 +62,6 @@ jobs:
     permissions:
       contents: read
     uses: $/.github/workflows/reusable-gitleaks.yaml
+    with:
+      # renovate: depName=jdx/mise
+      mise-version: 2026.12.3
