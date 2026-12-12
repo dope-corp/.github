@@ -19,6 +19,7 @@
 !/.github/workflows/reusable-gitleaks.yaml
 !/.github/workflows/reusable-pr-title.yaml
 !/.github/workflows/reusable-bundler.yaml
+!/.github/workflows/reusable-pub.yaml
 !/.github/SECURITY.md
 
 !/.config/

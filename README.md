@@ -11,6 +11,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 | `.github/workflows/reusable-pr-title.yaml`                                             | PR タイトル (と squash merge の commit title) を commitlint で検査する                                       |
 | `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする          |
 | `.github/workflows/reusable-bundler.yaml`                                              | bundler を使うリポジトリで、`Gemfile.lock` に新しく入る gem の公開日を確かめ、gem を入れて動くことを確かめる |
+| `.github/workflows/reusable-pub.yaml`                                                  | Flutter / Dart のリポジトリで、`pubspec.lock` に新しく入る package の版の公開日を確かめる                    |
 | `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                         |
 
 新しいリポジトリは [dope-corp/template](https://github.com/dope-corp/template) から作り、下の「使い方」に従ってここを参照します。
@@ -91,6 +92,7 @@ jobs:
 | `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                       | `contents: read`                                   | `prek`                                               |
 | `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                        | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
 | `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow | `contents: read`                                   | `ruby`                                               |
+| `reusable-pub.yaml`          | `pull_request` の `paths` に `pubspec.lock` と呼び出し側の workflow                                      | `contents: read`                                   | `flutter`                                            |
 
 本体は呼び出し側の `mise.toml` と `mise.lock` でツールを入れるので、上の列のツールを `[tools]` に固定して `mise.lock` に含めます (dope-corp/template から作ったリポジトリでは固定済み)。
 
@@ -125,6 +127,8 @@ job 全体に `BUNDLE_FROZEN=true` を設定し (呼び出し側の `.bundle/con
 上の表の `paths` は、check を ruleset の required checks にしない前提です。`paths` を絞ると対象外の PR ではこの workflow が起動しないので、required checks にすると、その PR は check が pending のまま merge できません。required checks にするときは `paths` を絞らずに起動し、公開から 7 日未満の修正版を入れる PR は ruleset の bypass で merge します。
 
 job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: ruby`) ので、コマンドは `ruby` 以外の mise のツールを使えません。公開から 7 日未満の修正版を入れる脆弱性の修正 (Dependabot security updates 等) では 1. が失敗します。これらは自動では merge されないので、内容を確かめて手で merge します。
+
+`reusable-pub.yaml` は、PR の `pubspec.lock` に新しく入る package の版 (追加・版の変更・取得元の変更。直接と間接の依存を問わない) が、公開から `cooldown-days` 日 (既定 7) たっていることを pub.dev の API で確かめます。pub には公開日で版を絞る仕組みが無く、Renovate の preset の `minimumReleaseAge` は更新する直接依存の版にしか効かないので、Renovate が `pubspec.lock` を作り直すと間接依存に公開から間もない版が入りえます。この check が失敗すると Renovate は PR を自動では merge せず、`cooldown-days` 日たってから CI を再実行するか、翌週に Renovate が PR を作り直したときに通ります。公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にします。Flutter SDK が供給する `sdk` の package は対象外です。比べる元は PR を base に merge した commit の親 (merge 先の base) なので、`pull_request` からだけ呼べます。入力は、共通の入力のほかに `working-directory` (`pubspec.lock` があるディレクトリ、必須) と `cooldown-days` です。公開から 7 日未満の修正版を入れる脆弱性の修正では失敗するので、内容を確かめて手で merge します。
 
 `reusable-claude-sweep.yaml` は、`secrets` で `CLAUDE_CODE_OAUTH_TOKEN` を受け取ります。レビューの起点は呼び出し側の workflow の前回成功した run なので、ほかの job を持たない専用の workflow から呼びます。default branch 以外の手動実行ではレビューしません。Claude (model は Opus) に事前に許可するコマンドは、差分と既存の issue を読むものだけです。Claude は指摘を JSON で返し、issue は Claude を動かさない後続の job が起票します。Claude の job の `GITHUB_TOKEN` は issue を読めるだけで、書けません。public リポジトリでは、悪用できる脆弱性の中身を issue に書かず、非公開での確認が要ることだけを起票します。gh は runner のものではなく、呼び出し側の `mise.toml` で固定した版を使います。
 
