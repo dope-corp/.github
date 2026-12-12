@@ -87,7 +87,7 @@ repos:
         # language: node なので prek が node と依存を隔離環境に入れる。リポジトリに node は要らない
         language: node
         # additional_dependencies が引く依存も公開から 7 日たった版に限る。npm の min-release-age は npm 11.10 以上でしか効かず、
-        # runner 等の手元の node の npm が古いと無視されるので、npm 11.10 以上を同梱する Node.js を prek に入れさせる。
+        # 手元や runner の Node.js に同梱された npm が古いと無視されるので、npm 11.10 以上を同梱する Node.js を prek に入れさせる。
         # env は prek が依存を入れる npm にも渡る (prek 0.5.1 以上)
         # renovate: depName=node
         language_version: "26.14.0"
