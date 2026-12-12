@@ -16,7 +16,7 @@ on:
         type: string
         required: true
       cooldown-days:
-        description: pubspec.lock に新しく入る package の版に求める、公開からの日数
+        description: pubspec.lock に新しく入る package の版に求める、公開からの日数 (0 以上の整数)
         type: number
         default: 7
 
@@ -42,6 +42,14 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      # 比べる元は PR を base に merge した commit の親なので、ほかのイベントでは比べられない
+      - name: Reject events other than pull_request
+        if: ${{ github.event_name != 'pull_request' || github.event.action == 'closed' }}
+        working-directory: .
+        run: |
+          echo "::error::this workflow compares pubspec.lock with the base of an open pull request; call it on pull_request except closed"
+          exit 1
+
       # pull_request の既定の checkout は PR を base に merge した commit で、1 つめの親が merge 先の base になる。
       # その親の pubspec.lock と比べるため、親まで取得する
       - name: Checkout
@@ -70,7 +78,6 @@ jobs:
       # 公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にする。Flutter SDK が供給する sdk の
       # package は Flutter の版の更新とともに変わり、pub.dev に公開日が無いので対象外にする
       - name: Check package release age
-        if: ${{ github.event_name == 'pull_request' }}
         env:
           COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
         run: |
@@ -88,10 +95,12 @@ jobs:
             var fields = <String, String>{};
             var description = <String>[];
             var inPackages = false;
+            var sawPackages = false;
             void flush() {
               if (name == null) return;
               final detail = description.isEmpty ? fields['description'] ?? '' : description.join(';');
-              entries.add(jsonEncode([name, fields['source'] ?? '', detail, fields['version'] ?? '']));
+              if (fields['source'] == null || fields['version'] == null) throw FormatException('$name has no source or version');
+              entries.add(jsonEncode([name, fields['source'], detail, fields['version']]));
             }
 
             for (final line in const LineSplitter().convert(content)) {
@@ -107,6 +116,7 @@ jobs:
                 fields = {};
                 description = [];
                 if (indent == 0) inPackages = line == 'packages:';
+                sawPackages |= inPackages;
               } else if (inPackages && indent == 4) {
                 fields[key] = value;
               } else if (inPackages && indent >= 6 && fields['description'] == '' && key != 'sha256') {
@@ -115,6 +125,8 @@ jobs:
               }
             }
             flush();
+            // 読めない形の lockfile を「新しく入る版が無い」とみなして通さないよう、packages が無ければ失敗させる
+            if (!sawPackages && content.trim().isNotEmpty) throw const FormatException('no packages section in pubspec.lock');
             return entries;
           }
 
@@ -131,9 +143,12 @@ jobs:
 
           Future<void> main(List<String> args) async {
             final cooldown = Duration(days: int.parse(args[0]));
+            if (cooldown.isNegative) throw ArgumentError('cooldown-days must be 0 or more');
+            // base に pubspec.lock が無い (新しく足す・移す) ときは、すべての版を新しく入る版として確かめる
+            if ((await Process.run('git', ['rev-parse', '--verify', 'HEAD^1'])).exitCode != 0) throw StateError('HEAD^1 not found');
             final base = await Process.run('git', ['show', 'HEAD^1:./pubspec.lock']);
-            if (base.exitCode != 0) throw StateError('cannot read pubspec.lock at HEAD^1: ${base.stderr}');
-            final added = lockedPackages(File('pubspec.lock').readAsStringSync()).difference(lockedPackages(base.stdout as String));
+            final baseLock = base.exitCode == 0 ? base.stdout as String : '';
+            final added = lockedPackages(File('pubspec.lock').readAsStringSync()).difference(lockedPackages(baseLock));
             final client = HttpClient();
             final failures = <String>[];
             var checked = 0;
@@ -162,9 +177,3 @@ jobs:
           }
           DART
           mise exec flutter -- dart "${script}" "${COOLDOWN_DAYS}"
-
-      - name: Reject events other than pull_request
-        if: ${{ github.event_name != 'pull_request' }}
-        run: |
-          echo "::error::this workflow compares pubspec.lock with the base of a pull request; call it on pull_request"
-          exit 1
