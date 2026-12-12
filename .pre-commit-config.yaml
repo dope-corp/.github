@@ -38,7 +38,8 @@ repos:
       # Free plan の private リポジトリは ruleset で main への push を止められないので、手元で止める
       - id: no-commit-to-branch
         args: [--branch, main]
-  # ツールは mise.toml で pin した版を使う。git hook はシェルの PATH を引き継がないことがあるので、mise exec / mise run で起動する
+  # ツールは mise.toml で pin した版を使う。git hook はシェルの PATH を引き継がないことがあるので、mise exec / mise run で起動する。
+  # ツールを指定しない mise exec は mise.toml の全ツールを解決し、未インストールのものを入れようとするので、hook が使うツールを指定する
   - repo: local
     hooks:
       - id: mise-task-docs
@@ -53,14 +54,14 @@ repos:
         language: system
         # --allow-no-files: 渡されたファイルがすべて .config/dprint.json の excludes に当たるとき
         # (mise.lock だけの commit 等) に exit 14 (No files found) で失敗しないようにする
-        entry: mise exec -- dprint fmt --allow-no-files
+        entry: mise exec dprint -- dprint fmt --allow-no-files
         types_or: [json, yaml, markdown, toml]
       # --no-online: 環境変数で online check が有効になっても、commit を GitHub API に依存させない。
       # required-checks の検査は全 workflow を見るので、ファイルを渡さず、workflow を消すだけの commit でも走らせる
       - id: jactionlint
         name: Lint GitHub Actions workflows with jactionlint
         language: system
-        entry: mise exec -- jactionlint --strict-exit --no-online
+        entry: mise exec jactionlint shellcheck -- jactionlint --strict-exit --no-online
         files: (^\.github/|(^|/)action\.ya?ml$)
         pass_filenames: false
         include_deleted: true
@@ -68,20 +69,20 @@ repos:
         name: Check spelling with typos
         language: system
         # prek はファイル名を直接渡すので、typos.toml の除外を渡したファイルにも適用する
-        entry: mise exec -- typos --force-exclude
+        entry: mise exec typos -- typos --force-exclude
       # --offline: 環境の token を拾っても、commit を GitHub API に依存させない (online audit は CI で行う)。
       # ファイルを渡すのは、作業ツリー全体を走査すると未追跡の草稿で commit が止まるため
       - id: zizmor
         name: Audit GitHub Actions workflows and hook config with zizmor
         language: system
-        entry: mise exec -- zizmor --persona auditor --strict-collection --offline
+        entry: mise exec zizmor -- zizmor --persona auditor --strict-collection --offline
         files: (^\.github/workflows/[^/]+\.ya?ml$|(^|/)action\.ya?ml$|^\.github/dependabot\.ya?ml$|^\.pre-commit-(config|hooks)\.yaml$)
       # CI の gitleaks job は commit 後の検知なので、commit 前に止めるのはこの hook が担う
       # (GitHub Free plan の private リポジトリには push protection が無い)
       - id: gitleaks
         name: Scan staged changes for secrets with gitleaks
         language: system
-        entry: mise exec -- gitleaks git --pre-commit --redact --staged --verbose
+        entry: mise exec gitleaks -- gitleaks git --pre-commit --redact --staged --verbose
         pass_filenames: false
       - id: commitlint
         name: Lint commit message with commitlint
