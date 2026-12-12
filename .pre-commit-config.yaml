@@ -7,8 +7,9 @@ default_stages:
   - pre-commit
 
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+  # pre-commit/pre-commit-hooks の repo を使うと、prek は hook の Python 依存 (ruamel.yaml 等) を、版の固定も公開からの猶予もなく
+  # 環境を作るたびに解決する。prek 本体に組み込まれた同じ id の実装を使い、版は mise.toml の prek で固定する
+  - repo: builtin
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
