@@ -30,7 +30,7 @@ repos:
       - id: check-shebang-scripts-are-executable
       - id: check-symlinks
       - id: destroyed-symlinks
-      # 既定では merge・rebase の途中でしか検査せず、CI の mise run pre-commit と cherry-pick・stash pop の後では印が残っても通るので、常に検査する
+      # 既定では merge・rebase の途中でしか検査せず、CI の mise run pre-commit と cherry-pick・stash pop の後では conflict marker が残っても通るので、常に検査する
       - id: check-merge-conflict
         args: [--assume-in-merge]
       - id: mixed-line-ending
