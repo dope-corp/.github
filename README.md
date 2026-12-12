@@ -153,7 +153,7 @@ tag を CI で作らないのは、`GITHUB_TOKEN` が `workflows` 権限を持�
 
 ## このリポジトリの開発
 
-ツール・git hook・CI の構成はテンプレートと同じです。セットアップと検査は [dope-corp/template の README](https://github.com/dope-corp/template#readme) を参照してください。
+ツール・git hook・CI の構成は dope-corp/template を元にしています。セットアップと検査は [dope-corp/template の README](https://github.com/dope-corp/template#readme) を、作成後にテンプレートへ入った変更の取り込みは同じ README の「[template との同期](https://github.com/dope-corp/template#template-との同期)」を参照してください。
 
 ## タスク
 
