@@ -9,7 +9,7 @@ typos = "1.52.2"
 zizmor = "1.32.0"
 # jactionlint は PATH の shellcheck で run: を検査するため、ローカルと CI で揃えて pin する
 shellcheck = "0.11.0"
-# release タスクが tag と GitHub Release を作るのに使う
+# release タスクと claude-sweep の reusable workflow が使う
 gh = "2.104.0"
 
 [env]
