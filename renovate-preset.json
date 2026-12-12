@@ -48,7 +48,7 @@
       "automergeType": "pr"
     },
     {
-      "description": "Node.js の版は mise.toml と .node-version の両方に書くことがあるので、同じ PR で更新する。Node.js の公開日は日付だけで、Renovate は UTC の 0 時に公開されたとみなし、実際の公開から最大 1 日早く 7 日が経ったと判定するので、1 日の余裕を足す",
+      "description": "Node.js の版は mise.toml・.node-version・.pre-commit-config.yaml の language_version に書くことがあるので、同じ PR で更新する。Node.js の公開日は日付だけで、Renovate は UTC の 0 時に公開されたとみなし、実際の公開から最大 1 日早く 7 日が経ったと判定するので、1 日の余裕を足す",
       "matchDatasources": [
         "node-version"
       ],
@@ -142,10 +142,22 @@
         "/^\\.github/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "# renovate: depName=(?<depName>jdx/mise)\\n\\s+(?:mise-)?version: [\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']?(?:\\s|$)"
+        "# renovate: depName=(?<depName>jdx/mise)\\r?\\n\\s+(?:mise-)?version: [\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']?(?:\\s|$)"
       ],
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": ".pre-commit-config.yaml の language: node の hook が使う Node.js の版 (language_version) を更新する。pre-commit manager はこの値を読まない。直前の `# renovate: depName=node` コメントで対象の行を限定する",
+      "managerFilePatterns": [
+        "/(^|/)\\.pre-commit-config\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: depName=node\\r?\\n\\s+language_version: [\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']?(?:\\s|$)"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version"
     },
     {
       "customType": "regex",

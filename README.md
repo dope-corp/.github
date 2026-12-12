@@ -29,18 +29,19 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 }
 ```
 
-preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は 7 日を待たずに PR になるので、自動では merge しません。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm なら、`constraints` で npm 11.10 以上を指定し、`.npmrc` に `min-release-age=7` を書いたうえで、その manager だけを有効にします。
+preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は 7 日を待たずに PR になるので、自動では merge しません。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm の lock file (`package-lock.json`) なら、`.npmrc` に `min-release-age=7` を書き (`min-release-age-exclude` は書かない)、`constraints` で npm 11.10 以上を指定して、その manager だけを有効にします。`minimumReleaseAgePackageManagerSync` を有効にすると、Renovate は lock file を作り直す npm が `minimumReleaseAge` 以上の猶予を守るかを、`.npmrc` と `constraints` から判定し、守るときだけ lock file maintenance の PR を作ります。守ると判定できなければ PR を作らず、Dependency Dashboard に pending として出します。この設定は Renovate では experimental です。
 
 ```json
 {
   "constraints": { "npm": ">=11.10.0" },
-  "npm": { "lockFileMaintenance": { "enabled": true } },
+  "npm": {
+    "lockFileMaintenance": { "enabled": true },
+    "minimumReleaseAgePackageManagerSync": true
+  },
   "packageRules": [
     {
-      "description": "lock file maintenance には公開日が無く、minimumReleaseAge を付けると常に pending になるので外す。7 日の猶予は .npmrc の min-release-age で npm が守る",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["lockFileMaintenance"],
-      "minimumReleaseAge": null,
       "automerge": true,
       "automergeType": "pr"
     }
@@ -98,7 +99,7 @@ jobs:
 | 入力           | 内容                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `runs-on`      | job の `runs-on` に渡す値の JSON。既定は `"ubuntu-latest"`。self-hosted runner では `'"self-hosted"'` とし、OS やアーキテクチャのラベルを足さない。OS に依らない workflow では、ラベルを足すと、そのラベルを持つ runner の空きを待つだけになる。`reusable-bundler.yaml` には、gem の native extension のビルドに要る OS の runner (iOS の fastlane なら `'["self-hosted", "macOS"]'`) を指定する |
-| `mise-version` | mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使うので、実行の時期や runner で版が変わる。揃えるときは指定する                                                                                                                                                                                                                                     |
+| `mise-version` | mise 本体の版。空なら、runner に残った版か、mise-action が選ぶ公開から 24 時間たった最新版を使うので、実行の時期や runner で版が変わり、7 日の猶予も効かない。上の例のように `# renovate: depName=jdx/mise` を付けて指定すると、preset が公開から 7 日たった版へ更新する                                                                                                                         |
 
 self-hosted runner では、PR のコード (`mise.toml` で入れるツールや pre-commit の hook) が自前の機器とネットワークの中で動き、job の実行中にそこから届く資格情報や内部のサービスに触れられます。その機器とネットワークは、job ごとに runner を作り直しても、同じ runner を使えるほかのリポジトリと共有されます。作り直さない runner では、さらにディスクと状態が job の後も残るので、そのコードを動かした跡が同じ runner の後の job にも影響しえます。そのため self-hosted runner は、外部の人の PR で workflow が動かず、その runner を使えるリポジトリのすべてに同じ人たちが書き込めるときだけ使います。それ以外は GitHub-hosted runner を使います。
 

@@ -86,6 +86,12 @@ repos:
         name: Lint commit message with commitlint
         # language: node なので prek が node と依存を隔離環境に入れる。リポジトリに node は要らない
         language: node
+        # additional_dependencies が引く依存も公開から 7 日たった版に限る。npm の min-release-age は npm 11.10 以上でしか効かず、
+        # runner 等の手元の node (npm 10 系) では無視されるので、npm 11.10 以上を同梱する Node.js を prek に入れさせる
+        # renovate: depName=node
+        language_version: "26.14.0"
+        env:
+          npm_config_min_release_age: "7"
         additional_dependencies:
           ["@commitlint/cli@21.2.4", "@commitlint/config-conventional@21.2.4"]
         # commitlint は .config/ の設定を自動では探さない。prek は commit message のファイルを最後に渡すので、--edit を最後に置く
