@@ -28,35 +28,6 @@ run = "prek run --all-files --skip no-commit-to-branch"
 description = "README.md のタスク一覧を mise.toml から生成し直す"
 run = "mise generate task-docs --inject --output README.md"
 
-[tasks.template-diff]
-description = "共通ファイルを dope-corp/template の main と比べて差分を表示する"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-repo="dope-corp/template"
-# 比べる対象は template の main にあるファイル。README.md / CODEOWNERS / mise.lock はリポジトリごとに書き換えるので比べない
-# 一覧と内容を同じ版で比べ、パスを URL に埋め込まないよう、内容は blob の SHA で取得する
-entries="$(gh api "repos/${repo}/git/trees/main?recursive=1" \
-  --jq '.tree[] | select(.type == "blob") | select(.path != "README.md" and .path != ".github/CODEOWNERS" and .path != "mise.lock") | "\(.sha)\t\(.path)"')"
-upstream="$(mktemp)"
-trap 'rm -f "${upstream}"' EXIT
-failed=0
-while IFS=$'\t' read -r sha f; do
-  if [[ ! -f "${f}" ]]; then
-    echo "!! ${f}: missing locally"
-    continue
-  fi
-  # 取得できないファイルは比べられていないので、最後に失敗にする
-  if ! gh api "repos/${repo}/git/blobs/${sha}" -H 'Accept: application/vnd.github.raw+json' > "${upstream}"; then
-    echo "!! ${f}: fetch failed" >&2
-    failed=1
-    continue
-  fi
-  diff -u --label "template/${f}" --label "${f}" "${upstream}" "${f}" || true
-done <<< "${entries}"
-exit "${failed}"
-'''
-
 # GITHUB_TOKEN は workflows 権限を持てず、workflow ファイルを変えた commit への tag の作成を拒否されることがあるので、
 # CI ではなく手元の gh の認証で作る
 [tasks.release]

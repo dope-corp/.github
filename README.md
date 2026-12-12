@@ -178,11 +178,5 @@ README.md のタスク一覧を mise.toml から生成し直す
 - **Usage:** `release`
 
 preset と reusable workflow の変更を merge した後に、main に次の版の tag と GitHub Release を作る
-
-## `template-diff`
-
-- **Usage:** `template-diff`
-
-共通ファイルを dope-corp/template の main と比べて差分を表示する
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->
