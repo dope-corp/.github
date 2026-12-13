@@ -61,7 +61,7 @@ jobs:
       # runner の gh ではなく、呼び出し元の mise.toml で固定した gh を使う (self-hosted runner には gh が無いことがある)。
       # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある
       - name: Install gh
-        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ inputs.mise-version }}
           # version が空のときも、preset と同じく公開から 7 日たった版に限る
@@ -164,7 +164,7 @@ jobs:
       # runner の gh ではなく、呼び出し元の mise.toml で固定した gh を使う (self-hosted runner には gh が無いことがある)。
       # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある
       - name: Install gh
-        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ inputs.mise-version }}
           # version が空のときも、preset と同じく公開から 7 日たった版に限る
@@ -176,7 +176,7 @@ jobs:
 
       - name: Run Claude Code sweep
         id: sweep
-        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         env:
           # Claude が Bash から gh CLI を使うため
           GH_TOKEN: ${{ github.token }}
@@ -288,7 +288,7 @@ jobs:
           persist-credentials: false
 
       - name: Install gh
-        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ inputs.mise-version }}
           # version が空のときも、preset と同じく公開から 7 日たった版に限る
