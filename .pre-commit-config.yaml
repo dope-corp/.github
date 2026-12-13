@@ -56,20 +56,24 @@ repos:
         # (mise.lock だけの commit 等) に exit 14 (No files found) で失敗しないようにする
         entry: mise exec dprint -- dprint fmt --allow-no-files
         types_or: [json, yaml, markdown, toml]
-      # --no-online: 環境変数で online check が有効になっても、commit を GitHub API に依存させない。
+      # --strict-exit: error 以外 (warn・info) の所見も失敗にする。
+      # --shellcheck: shellcheck が無いときに run: の検査を黙って飛ばさず失敗にする。
+      # --no-online: 環境変数で online の検査が有効になっても、commit を GitHub API に依存させない (online の検査は CI で行う)。
       # required-checks の検査は全 workflow を見るので、ファイルを渡さず、workflow を消すだけの commit でも走らせる
       - id: jactionlint
         name: Lint GitHub Actions workflows with jactionlint
         language: system
-        entry: mise exec jactionlint shellcheck -- jactionlint --strict-exit --no-online
+        entry: mise exec jactionlint shellcheck -- jactionlint --strict-exit --no-online --shellcheck shellcheck
         files: (^\.github/|(^|/)action\.ya?ml$)
         pass_filenames: false
         include_deleted: true
       - id: typos
         name: Check spelling with typos
         language: system
-        # prek はファイル名を直接渡すので、typos.toml の除外を渡したファイルにも適用する
+        # prek はファイル名を直接渡すので、--force-exclude で typos の設定の除外を渡したファイルにも適用する。
+        # 明示的に渡されたファイルは binary でも検査するので、text だけを渡す
         entry: mise exec typos -- typos --force-exclude
+        types: [text]
       # --offline: 環境の token を拾っても、commit を GitHub API に依存させない (online audit は CI で行う)。
       # ファイルを渡すのは、作業ツリー全体を走査すると未追跡の草稿で commit が止まるため
       - id: zizmor
