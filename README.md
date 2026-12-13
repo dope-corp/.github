@@ -50,7 +50,7 @@ preset は、自動で merge する更新を公開から 7 日たった版に限
 }
 ```
 
-PR を作るのは月曜 9 時 (JST) までで、1 時間あたりの PR の数は制限しません。GitHub App の Renovate はこの時間帯に 1〜2 回しか動かない週があり、制限があると、その週の PR の一部 (最後に回る lock file maintenance 等) が作られないためです。
+PR を作るのは日曜 9 時から月曜 9 時 (JST) までの 24 時間で、1 時間あたりの PR の数は制限しません。GitHub App の Renovate は、Renovate の PR が 1 つも merge されていないリポジトリを 1 日 1 回しか動かさない ([Mend の job scheduling](https://docs.renovatebot.com/mend-hosted/job-scheduling/)) ので、24 時間より短い時間帯ではその週の PR が作られないことがあり、PR が merge されないまま次の週も同じことが起きます。merge 済みのリポジトリでも、この時間帯に 1〜2 回しか動かない週があり、数を制限すると、その週の PR の一部 (最後に回る lock file maintenance 等) が作られません。
 
 preset は、利用側の `mise.toml` にある次の 2 つも更新します。v1 系から上げる PR (major なので自動では merge されない) では、同じ PR で、リポジトリ側にある `op` の旧来の設定 (`customDatasources` の `onepassword-cli`、`custom.onepassword-cli` の rule と manager、mise manager の `op` を無効にする rule) と、`[plugins]` を更新する独自の manager と rule を消します。残すと preset の設定を上書きし、`op` の版を取れなくなったり、同じ plugin の PR が 2 つできたりします。
 
