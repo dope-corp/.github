@@ -140,15 +140,15 @@ job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: r
 - `deploy-beta`: 環境変数 `BUILD_NUMBER` の build number でビルドし、署名して TestFlight へ上げる。`version` を渡したときは、アプリのバージョンが環境変数 `MARKETING_VERSION` で渡る。
 - `deploy-metadata`: App Store Connect のストア掲載情報を更新する (`metadata: false` なら呼ばない)。
 
-build number は本体が UTC の時刻 (`YYMMDDHHMM`) で決め、出力 `build-number` で返します。時刻なので、commit を足さずに配信し直しても増えます。同じ分に 2 つの配信が採番すると番号が重なるので、呼び出し側は `concurrency` を `group: testflight` と `queue: max` にして、配信を 1 つずつ走らせます。`secrets` で `FNOX_AGE_KEY` (署名と App Store Connect の secret を暗号化した `fnox.toml` の復号鍵) を受け取ります。
+build number は本体が `deploy-beta` の直前に UTC の時刻 (`YYMMDDHHMM`) で決め、出力 `build-number` で返します。時刻なので、commit を足さずに次の分以降に配信し直しても増えます。同じ分に 2 つの配信が採番すると番号が重なるので、呼び出し側は `concurrency` を `group: testflight` と `queue: max` にして、配信を 1 つずつ走らせます。`secrets` で `FNOX_AGE_KEY` (署名と App Store Connect の secret を暗号化した `fnox.toml` の復号鍵) を受け取ります。
 
 入力は、共通の入力のほかに次のものです。`runs-on` の既定は `["self-hosted", "macOS", "ARM64"]` です。Rosetta で動く x64 の runner では、mise が事前ビルド済みの ruby を取得できないためです。
 
 | 入力               | 内容                                                                                                                                                                                                      |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `timeout-minutes`  | job の timeout (分)。既定 60                                                                                                                                                                              |
-| `version`          | アプリのバージョン (`X.Y.Z`)。空なら、アプリの設定の値を使う                                                                                                                                              |
-| `fetch-depth`      | checkout する履歴の深さ。既定 1。`pre-deploy-tasks` が tag や履歴を読むなら 0                                                                                                                             |
+| `version`          | アプリのバージョン (`X.Y.Z`)。渡すと環境変数 `MARKETING_VERSION` でタスクに渡る。空なら渡さない (タスクがアプリの設定の値を使う)                                                                          |
+| `fetch-depth`      | checkout する履歴の深さ (0 以上の整数)。既定 1。`pre-deploy-tasks` が tag や履歴を読むなら 0                                                                                                              |
 | `pre-deploy-tasks` | `install-gems` の前に順に実行する mise のタスク (空白区切り。例 `test`)。環境変数 `GH_TOKEN` でこの job の token を受け取る。job の権限 `actions: read` は、このタスクが workflow の run を読むためのもの |
 | `metadata`         | TestFlight へ上げた後に `deploy-metadata` を呼ぶか。既定 `true`                                                                                                                                           |
 

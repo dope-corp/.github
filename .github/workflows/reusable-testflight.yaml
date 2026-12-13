@@ -24,11 +24,11 @@ on:
         type: number
         default: 60
       version:
-        description: アプリのバージョン (X.Y.Z)。渡すと環境変数 MARKETING_VERSION で deploy-beta と deploy-metadata に渡す。空ならアプリの設定の値を使う
+        description: アプリのバージョン (X.Y.Z)。渡すと環境変数 MARKETING_VERSION で pre-deploy-tasks と deploy-beta・deploy-metadata に渡す。空なら MARKETING_VERSION を渡さない (タスクがアプリの設定の値を使う)
         type: string
         default: ""
       fetch-depth:
-        description: checkout する履歴の深さ。0 なら全履歴と tag を取る (pre-deploy-tasks が tag や履歴を読むとき)
+        description: checkout する履歴の深さ (0 以上の整数)。0 なら全履歴と tag を取る (pre-deploy-tasks が tag や履歴を読むとき)
         type: number
         default: 1
       pre-deploy-tasks:
@@ -45,7 +45,7 @@ on:
         required: true
     outputs:
       build-number:
-        description: アップロードしたビルドの build number (CFBundleVersion)
+        description: deploy-beta に環境変数 BUILD_NUMBER で渡した build number。deploy-beta がこの値でビルドすれば、アップロードしたビルドの CFBundleVersion になる
         value: ${{ jobs.testflight.outputs.build-number }}
 
 permissions: {}
@@ -79,27 +79,28 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           PRE_DEPLOY_TASKS: ${{ inputs.pre-deploy-tasks }}
+          FETCH_DEPTH: ${{ inputs.fetch-depth }}
         run: |
           if [[ -n "${VERSION}" && ! "${VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::Invalid app version (expected X.Y.Z)"
             exit 1
           fi
-          if [[ ! "${PRE_DEPLOY_TASKS}" =~ ^[A-Za-z0-9:_\ -]*$ ]]; then
-            echo "::error::pre-deploy-tasks must be mise task names separated by spaces"
+          # mise run はタスク名の並びのほかに option や区切り (:::) も受け付けるので、1 つずつタスク名の形に限る
+          read -r -a tasks <<< "${PRE_DEPLOY_TASKS}"
+          for task in "${tasks[@]}"; do
+            if [[ ! "${task}" =~ ^[A-Za-z0-9][A-Za-z0-9:_-]*$ ]]; then
+              echo "::error::pre-deploy-tasks must be mise task names separated by spaces"
+              exit 1
+            fi
+          done
+          # actions/checkout は負の値を全履歴、小数を切り捨てとして受け付けるので、意図しない値を止める
+          if [[ ! "${FETCH_DEPTH}" =~ ^[0-9]+$ ]]; then
+            echo "::error::fetch-depth must be an integer of 0 or more"
             exit 1
           fi
           if [[ -n "${VERSION}" ]]; then
             echo "MARKETING_VERSION=${VERSION}" >> "${GITHUB_ENV}"
           fi
-
-      # App Store Connect は前回より大きい build number を求める。時刻 (UTC の YYMMDDHHMM) なら、commit を足さずに
-      # 配信し直しても増える。手元の配信と同じ基準で比べるため UTC で取る。
-      # 呼び出し元が GitHub Release 等に記録できるよう、タスクに任せずここで決めて出力する
-      - name: Resolve build number
-        id: build-number
-        run: |
-          build_number=$(date -u +%y%m%d%H%M)
-          echo "build-number=${build_number}" >> "${GITHUB_OUTPUT}"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,6 +148,15 @@ jobs:
       # gem の更新を検証したのと同じ bundler と gem の版で fastlane を動かす
       - name: Install gems
         run: mise run install-gems
+
+      # App Store Connect は前回より大きい build number を求める。時刻 (UTC の YYMMDDHHMM) なら、commit を足さずに
+      # 次の分以降に配信し直しても増える。手元の配信と同じ基準で比べるため UTC で取り、手元の配信と前後しにくいよう
+      # ビルドの直前に取る。呼び出し元が GitHub Release 等に記録できるよう、タスクに任せずここで決めて出力する
+      - name: Resolve build number
+        id: build-number
+        run: |
+          build_number=$(date -u +%y%m%d%H%M)
+          echo "build-number=${build_number}" >> "${GITHUB_OUTPUT}"
 
       # 署名に使う一時 keychain と provisioning profile は、失敗したときも deploy-beta タスクが片付ける
       - name: Build, sign and upload to TestFlight
