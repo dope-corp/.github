@@ -1,0 +1,177 @@
+name: TestFlight (reusable)
+
+# iOS アプリを署名して TestFlight へ上げる。ビルドと署名の手順は呼び出し元の mise のタスクが持ち、この workflow は
+# 次の順に呼ぶ: pre-deploy-tasks → install-gems → deploy-beta → deploy-metadata (metadata が true のとき)。
+# - install-gems: fastlane 等の gem を入れる
+# - deploy-beta: 環境変数 BUILD_NUMBER の build number と、MARKETING_VERSION (version を渡したときだけ) で
+#   ビルドし、署名して TestFlight へ上げる
+# - deploy-metadata: App Store Connect のストア掲載情報を更新する
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: job の runs-on に渡す値を JSON で書く。macOS の runner に Xcode が要る
+        type: string
+        # arm64 ネイティブの runner に限る。Rosetta で動く x64 の runner では、mise が事前ビルド済みの ruby を取得できず、
+        # ソースからのビルドで失敗する
+        default: '["self-hosted", "macOS", "ARM64"]'
+      mise-version:
+        description: mise 本体の版。空なら、runner に残った版か、公開から 7 日たった最新版を使う
+        type: string
+        default: ""
+      timeout-minutes:
+        description: job の timeout (分)
+        type: number
+        default: 60
+      version:
+        description: アプリのバージョン (X.Y.Z)。渡すと環境変数 MARKETING_VERSION で pre-deploy-tasks と deploy-beta・deploy-metadata に渡す。空なら MARKETING_VERSION を渡さない (タスクがアプリの設定の値を使う)
+        type: string
+        default: ""
+      fetch-depth:
+        description: checkout する履歴の深さ (0 以上の整数)。0 なら全履歴と tag を取る (pre-deploy-tasks が tag や履歴を読むとき)
+        type: number
+        default: 1
+      pre-deploy-tasks:
+        description: install-gems の前に順に実行する mise のタスク (空白区切り。例 test)。空なら実行しない。環境変数 GH_TOKEN でこの job の token を渡す
+        type: string
+        default: ""
+      metadata:
+        description: TestFlight へ上げた後に deploy-metadata でストア掲載情報を更新するか
+        type: boolean
+        default: true
+    secrets:
+      FNOX_AGE_KEY:
+        description: 署名と App Store Connect の secret を暗号化した fnox.toml の復号鍵 (age の秘密鍵)
+        required: true
+    outputs:
+      build-number:
+        description: deploy-beta に環境変数 BUILD_NUMBER で渡した build number。deploy-beta がこの値でビルドすれば、アップロードしたビルドの CFBundleVersion になる
+        value: ${{ jobs.testflight.outputs.build-number }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  testflight:
+    name: TestFlight
+    permissions:
+      actions: read # pre-deploy-tasks が GitHub の API で workflow の run を読むため (呼び出し元も同じ権限を渡す)
+      contents: read
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      # runner はロケールを設定していない。Ruby の外部エンコーディングが US-ASCII になると、fastlane は altool が出す
+      # UTF-8 の出力 (’ 等) を照合できずに upload を失敗として打ち切り、UTF-8 のストア掲載情報も読めないので、UTF-8 にする
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      # runner ユーザーのグローバル mise 設定 (~/.config/mise/config.toml) を読ませない。
+      # グローバル側のツールは mise.lock に無いため、読むと `mise install --locked` が失敗する。
+      # MISE_GLOBAL_CONFIG_FILE を差し替えても XDG の既定パスは読まれるため、ignored_config_paths でディレクトリごと除外する
+      MISE_IGNORED_CONFIG_PATHS: ~/.config/mise
+    outputs:
+      build-number: ${{ steps.build-number.outputs.build-number }}
+    steps:
+      # 手で入力した値は xcodebuild と fastlane に渡るので、使う前に文字列全体を照合する (行ごとの照合では改行を含む入力が通る)
+      - name: Validate inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          PRE_DEPLOY_TASKS: ${{ inputs.pre-deploy-tasks }}
+          FETCH_DEPTH: ${{ inputs.fetch-depth }}
+        run: |
+          if [[ -n "${VERSION}" && ! "${VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Invalid app version (expected X.Y.Z)"
+            exit 1
+          fi
+          # mise run はタスク名の並びのほかに option や区切り (:::) も受け付けるので、1 つずつタスク名の形に限る
+          read -r -a tasks <<< "${PRE_DEPLOY_TASKS}"
+          for task in "${tasks[@]}"; do
+            if [[ ! "${task}" =~ ^[A-Za-z0-9][A-Za-z0-9:_-]*$ ]]; then
+              echo "::error::pre-deploy-tasks must be mise task names separated by spaces"
+              exit 1
+            fi
+          done
+          # actions/checkout は負の値を全履歴、小数を切り捨てとして受け付けるので、意図しない値を止める
+          if [[ ! "${FETCH_DEPTH}" =~ ^[0-9]+$ ]]; then
+            echo "::error::fetch-depth must be an integer of 0 or more"
+            exit 1
+          fi
+          if [[ -n "${VERSION}" ]]; then
+            echo "MARKETING_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
+          # 以降の step は git の認証を使わないので、checkout に認証情報を残さない
+          persist-credentials: false
+
+      # 署名とアップロードに使う secret (DIST_CERT_P12 等) は age で暗号化した fnox.toml から読む。
+      # 復号鍵の FNOX_AGE_KEY だけを secret で渡す
+      - name: Check deployment secrets
+        env:
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }} # zizmor: ignore[secrets-outside-env] environment を作らず、呼び出し元から受けた secret を使う
+        run: |
+          if [[ -z "${FNOX_AGE_KEY}" ]]; then
+            echo "::error::TestFlight deploy failed - missing secret: FNOX_AGE_KEY"
+            exit 1
+          fi
+
+      # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある。
+      # macOS の self-hosted runner は job ごとに VM を作るので cache は使わない (全ツールで 3GB 超を毎回 save / restore することになる)。
+      # deploy タスクはツールを指定しない mise exec で全ツールを解決するため、install_args で絞らずに全ツールを入れる
+      - name: Install mise
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          version: ${{ inputs.mise-version }}
+          # version が空のときも、preset と同じく公開から 7 日たった版に限る
+          minimum_release_age: 7d
+          cache: false
+
+      - name: Run pre-deploy tasks
+        if: ${{ inputs.pre-deploy-tasks != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRE_DEPLOY_TASKS: ${{ inputs.pre-deploy-tasks }}
+        run: |
+          read -r -a tasks <<< "${PRE_DEPLOY_TASKS}"
+          for task in "${tasks[@]}"; do
+            mise run "${task}"
+          done
+
+      # runner のイメージに無い gem と BUNDLED WITH の版の bundler をここで入れ、
+      # gem の更新を検証したのと同じ bundler と gem の版で fastlane を動かす
+      - name: Install gems
+        run: mise run install-gems
+
+      # App Store Connect は前回より大きい build number を求める。時刻 (UTC の YYMMDDHHMM) なら、commit を足さずに
+      # 次の分以降に配信し直しても増える。手元の配信と同じ基準で比べるため UTC で取り、手元の配信と前後しにくいよう
+      # ビルドの直前に取る。呼び出し元が GitHub Release 等に記録できるよう、タスクに任せずここで決めて出力する
+      - name: Resolve build number
+        id: build-number
+        run: |
+          build_number=$(date -u +%y%m%d%H%M)
+          echo "build-number=${build_number}" >> "${GITHUB_OUTPUT}"
+
+      # 署名に使う一時 keychain と provisioning profile は、失敗したときも deploy-beta タスクが片付ける
+      - name: Build, sign and upload to TestFlight
+        env:
+          # FNOX_AGE_KEY は fnox.toml の identity (1Password 経由) より優先されるので、CI では 1Password を使わない
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }} # zizmor: ignore[secrets-outside-env] environment を作らず、呼び出し元から受けた secret を使う
+          # fnox.toml の [daemon] はローカル開発用。CI で daemon を起動すると、FNOX_AGE_KEY と復号済みの secret が
+          # 後続の step の間もメモリに残るため無効にする
+          FNOX_DAEMON: "off"
+          BUILD_NUMBER: ${{ steps.build-number.outputs.build-number }}
+        run: mise exec -- fnox exec -- mise run deploy-beta
+
+      - name: Upload store metadata
+        if: ${{ inputs.metadata }}
+        env:
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }} # zizmor: ignore[secrets-outside-env] environment を作らず、呼び出し元から受けた secret を使う
+          FNOX_DAEMON: "off"
+        run: mise exec -- fnox exec -- mise run deploy-metadata

@@ -18,6 +18,7 @@ rules:
 config-variables: []
 config-secrets:
   - CLAUDE_CODE_OAUTH_TOKEN
+  - FNOX_AGE_KEY
 
 # GitHub の ruleset の設定はコードから読めないので、README「GitHub リポジトリ設定」の ruleset の required checks と手で揃える
 required-checks:
