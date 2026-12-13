@@ -163,7 +163,7 @@
     },
     {
       "customType": "regex",
-      "description": "mise.toml の [tools] の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する。inline table は version が先頭のキーのときだけ読む (後ろのキーの文字列の中の version = を読まないため)",
+      "description": "mise.toml の [tools] の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する。inline table は version が先頭のキーのときだけ読む (後ろのキーの文字列の中の version = を読まないため)。mise manager の更新と同じ PR にまとまると、Renovate は mise.toml を変える更新の depName を manager を問わず mise lock に tool 名として渡すので、depName は mise.toml の tool 名と同じ op にする",
       "managerFilePatterns": [
         "/^mise\\.toml$/"
       ],
@@ -172,7 +172,7 @@
         "(?:^|\\n)[ \\t]*op[ \\t]*=[ \\t]*(?:\\{[ \\t]*version[ \\t]*=[ \\t]*)?\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "matchStringsStrategy": "recursive",
-      "depNameTemplate": "1password-cli",
+      "depNameTemplate": "op",
       "datasourceTemplate": "custom.onepassword-cli"
     },
     {
