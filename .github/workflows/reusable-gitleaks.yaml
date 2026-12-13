@@ -11,6 +11,10 @@ on:
         description: mise 本体の版。空なら、runner に残った版か、公開から 7 日たった最新版を使う
         type: string
         default: ""
+      timeout-minutes:
+        description: job の timeout (分)。履歴が大きく、空の runner で全履歴の clone に時間がかかるリポジトリで延ばす
+        type: number
+        default: 10
 
 permissions: {}
 
@@ -24,7 +28,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       # 呼び出し元の mise.toml の hook (postinstall 等) は gitleaks 以外のツールを前提にしうるので動かさない
       MISE_NO_HOOKS: "1"
