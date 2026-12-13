@@ -15,10 +15,12 @@ repos:
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-json
-      # mise.lock は拡張子が無く TOML と判定されないので、対象に加える
       - id: check-toml
+      # mise.lock は拡張子が無く TOML と判定されないので、別に検査する
+      - id: check-toml
+        name: check toml (mise.lock)
         types: [text]
-        files: (\.toml|(^|/)mise\.lock)$
+        files: (^|/)mise\.lock$
       # 既定では staged の追加だけを見て、CI の mise run pre-commit では何も検査しないので、追加か変更かを問わず渡したファイルを検査する
       - id: check-added-large-files
         args: [--enforce-all]
@@ -57,8 +59,7 @@ repos:
       # --strict-exit: error 以外 (warn・info) の所見も失敗にする。
       # --shellcheck: shellcheck が無いときに run: の検査を黙って飛ばさず失敗にする。
       # --no-online: 環境変数で online の検査が有効になっても、commit を GitHub API に依存させない (online の検査は CI で行う)。
-      # .github/jactionlint.yaml や呼び出される workflow の変更・削除は、ほかの workflow の検査結果も変えるので、
-      # ファイルを渡さずに全 workflow を検査し、workflow を消すだけの commit でも走らせる
+      # required-checks の検査は全 workflow を見るので、ファイルを渡さず、workflow を消すだけの commit でも走らせる
       - id: jactionlint
         name: Lint GitHub Actions workflows with jactionlint
         language: system
