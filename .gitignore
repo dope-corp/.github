@@ -20,6 +20,7 @@
 !/.github/workflows/reusable-pr-title.yaml
 !/.github/workflows/reusable-bundler.yaml
 !/.github/workflows/reusable-pub.yaml
+!/.github/workflows/reusable-testflight.yaml
 !/.github/SECURITY.md
 
 !/.config/

@@ -12,6 +12,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 | `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする          |
 | `.github/workflows/reusable-bundler.yaml`                                              | bundler を使うリポジトリで、`Gemfile.lock` に新しく入る gem の公開日を確かめ、gem を入れて動くことを確かめる |
 | `.github/workflows/reusable-pub.yaml`                                                  | Flutter / Dart のリポジトリで、`pubspec.lock` に新しく入る package の版の公開日を確かめる                    |
+| `.github/workflows/reusable-testflight.yaml`                                           | iOS アプリを mise のタスクでビルド・署名し、TestFlight へ上げる                                              |
 | `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                         |
 
 新しいリポジトリは [dope-corp/template](https://github.com/dope-corp/template) から作り、下の「使い方」に従ってここを参照します。
@@ -93,6 +94,7 @@ jobs:
 | `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                             | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
 | `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                      | `contents: read`                                   | `ruby`                                               |
 | `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow | `contents: read`                                   | `flutter`                                            |
+| `reusable-testflight.yaml`   | 配信する branch への `push` (例 `release/**`)、`workflow_dispatch`、`workflow_call`                                                           | `actions: read`・`contents: read`                  | `fnox`・`ruby` と、ビルドに使うツール                |
 
 本体は呼び出し側の `mise.toml` と `mise.lock` でツールを入れるので、上の列のツールを `[tools]` に固定して `mise.lock` に含めます (dope-corp/template から作ったリポジトリでは固定済み)。
 
@@ -131,6 +133,24 @@ job 全体に `BUNDLE_FROZEN=true` を設定し (呼び出し側の `.bundle/con
 job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: ruby`) ので、コマンドは `ruby` 以外の mise のツールを使えません。公開から 7 日未満の修正版を入れる脆弱性の修正 (Dependabot security updates 等) では 1. が失敗します。これらは自動では merge されないので、内容を確かめて手で merge します。
 
 `reusable-pub.yaml` は、PR の `pubspec.lock` に新しく入る package の版 (追加・版の変更・取得元の変更。直接と間接の依存を問わない) が、公開から `cooldown-days` 日 (既定 7) たっていることを pub.dev の API で確かめます。pub には公開日で版を絞る仕組みが無く、Renovate の preset の `minimumReleaseAge` は更新する直接依存の版にしか効かないので、Renovate が `pubspec.lock` を作り直すと間接依存に公開から間もない版が入りえます。この check が失敗すると、preset の設定 (`platformAutomerge: false`) では Renovate が check の結果を見て PR を自動では merge しません。確かめた版のまま `cooldown-days` 日たてば、CI を再実行して通ります (Renovate が `pubspec.lock` を作り直すと、新しく公開された別の版が入って再び失敗しうる)。公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にします。Flutter SDK が供給する `sdk` の package は対象外です。比べる元は PR を base に merge した commit の親 (merge 先の base) なので、`pull_request` (`closed` を除く) からだけ呼べます。base に `pubspec.lock` が無ければ、すべての版を確かめます。確かめた版がそのまま入るのは、依存を `flutter pub get --enforce-lockfile` で入れる場合です。`reusable-bundler.yaml` と同じく、`paths` を絞るのは check を ruleset の required checks にしない前提です。入力は、共通の入力のほかに `working-directory` (`pubspec.lock` があるディレクトリ、必須) と `cooldown-days` です。公開から 7 日未満の修正版を入れる脆弱性の修正では失敗するので、内容を確かめて手で merge します。
+
+`reusable-testflight.yaml` は、iOS アプリを署名して TestFlight へ上げます。ビルドと署名の手順は呼び出し側の mise のタスクが持ち、本体は `pre-deploy-tasks` の各タスク → `install-gems` → `deploy-beta` → `deploy-metadata` の順に呼びます。呼び出し側は次のタスクを用意します。
+
+- `install-gems`: fastlane 等の gem を入れる。
+- `deploy-beta`: 環境変数 `BUILD_NUMBER` の build number でビルドし、署名して TestFlight へ上げる。`version` を渡したときは、アプリのバージョンが環境変数 `MARKETING_VERSION` で渡る。
+- `deploy-metadata`: App Store Connect のストア掲載情報を更新する (`metadata: false` なら呼ばない)。
+
+build number は本体が UTC の時刻 (`YYMMDDHHMM`) で決め、出力 `build-number` で返します。時刻なので、commit を足さずに配信し直しても増えます。同じ分に 2 つの配信が採番すると番号が重なるので、呼び出し側は `concurrency` を `group: testflight` と `queue: max` にして、配信を 1 つずつ走らせます。`secrets` で `FNOX_AGE_KEY` (署名と App Store Connect の secret を暗号化した `fnox.toml` の復号鍵) を受け取ります。
+
+入力は、共通の入力のほかに次のものです。`runs-on` の既定は `["self-hosted", "macOS", "ARM64"]` です。Rosetta で動く x64 の runner では、mise が事前ビルド済みの ruby を取得できないためです。
+
+| 入力               | 内容                                                                                                                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout-minutes`  | job の timeout (分)。既定 60                                                                                                                                                                              |
+| `version`          | アプリのバージョン (`X.Y.Z`)。空なら、アプリの設定の値を使う                                                                                                                                              |
+| `fetch-depth`      | checkout する履歴の深さ。既定 1。`pre-deploy-tasks` が tag や履歴を読むなら 0                                                                                                                             |
+| `pre-deploy-tasks` | `install-gems` の前に順に実行する mise のタスク (空白区切り。例 `test`)。環境変数 `GH_TOKEN` でこの job の token を受け取る。job の権限 `actions: read` は、このタスクが workflow の run を読むためのもの |
+| `metadata`         | TestFlight へ上げた後に `deploy-metadata` を呼ぶか。既定 `true`                                                                                                                                           |
 
 `reusable-claude-sweep.yaml` は、`secrets` で `CLAUDE_CODE_OAUTH_TOKEN` を受け取ります。レビューの起点は呼び出し側の workflow の前回成功した run なので、ほかの job を持たない専用の workflow から呼びます。default branch 以外の手動実行ではレビューしません。Claude (model は Opus) に事前に許可するコマンドは、差分と既存の issue を読むものだけです。Claude は指摘を JSON で返し、issue は Claude を動かさない後続の job が起票します。Claude の job の `GITHUB_TOKEN` は issue を読めるだけで、書けません。public リポジトリでは、悪用できる脆弱性の中身を issue に書かず、非公開での確認が要ることだけを起票します。gh は runner のものではなく、呼び出し側の `mise.toml` で固定した版を使います。
 
