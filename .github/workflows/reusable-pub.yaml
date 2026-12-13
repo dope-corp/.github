@@ -1,0 +1,181 @@
+name: pub (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: job の runs-on に渡す値を JSON で書く (例 "ubuntu-latest"、"self-hosted")
+        type: string
+        default: '"ubuntu-latest"'
+      mise-version:
+        description: mise 本体の版。空なら、runner に残った版か、公開から 7 日たった最新版を使う
+        type: string
+        default: ""
+      working-directory:
+        description: pubspec.lock があるディレクトリ (リポジトリのルートからのパス)
+        type: string
+        required: true
+      cooldown-days:
+        description: pubspec.lock に新しく入る package の版に求める、公開からの日数 (0 以上の整数)
+        type: number
+        default: 7
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pub:
+    name: pub
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 10
+    env:
+      # 呼び出し元の mise.toml の hook (postinstall 等) は flutter 以外のツールを前提にしうるので動かさない
+      MISE_NO_HOOKS: "1"
+      # mise exec は mise.toml の全ツールを解決しようとするので、この job が入れる flutter に限る
+      MISE_ENABLE_TOOLS: flutter
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      # 比べる元は PR を base に merge した commit の親なので、ほかのイベントでは比べられない
+      - name: Reject events other than pull_request
+        if: ${{ github.event_name != 'pull_request' || github.event.action == 'closed' }}
+        working-directory: .
+        run: |
+          echo "::error::this workflow compares pubspec.lock with the base of an open pull request; call it on pull_request except closed"
+          exit 1
+
+      # pull_request の既定の checkout は PR を base に merge した commit で、1 つめの親が merge 先の base になる。
+      # その親の pubspec.lock と比べるため、親まで取得する
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある
+      - name: Install mise
+        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          version: ${{ inputs.mise-version }}
+          # version が空のときも、preset と同じく公開から 7 日たった版に限る
+          minimum_release_age: 7d
+          # cache は runner に残ったツールまで含めて mise のディレクトリ全体を save / restore し、大きなツールがあると timeout する
+          cache: false
+          install_args: flutter
+          # defaults.run.working-directory は run の step にだけ効くので、flutter の版もこのディレクトリの mise の設定で決める
+          working_directory: ${{ inputs.working-directory }}
+
+      # pub には公開日で版を絞る仕組みが無く、Renovate が pubspec.lock を作り直すと、間接依存に公開から間もない版が入りうる。
+      # pubspec.lock に新しく入る版 (追加・版の変更・取得元の変更) が公開から cooldown-days 日たっていることを pub.dev の API で確かめる。
+      # 公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にする。Flutter SDK が供給する sdk の
+      # package は Flutter の版の更新とともに変わり、pub.dev に公開日が無いので対象外にする
+      - name: Check package release age
+        env:
+          COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
+        run: |
+          script="${RUNNER_TEMP}/check_pub_release_age.dart"
+          cat > "${script}" <<'DART'
+          import 'dart:convert';
+          import 'dart:io';
+
+          const pubDev = 'https://pub.dev';
+
+          // pubspec.lock の packages を [名前, 取得元, 取得元の詳細, 版, registry の URL] の JSON の集合で返す。pub が決まった形で書き出すので、インデントで読む
+          Set<String> lockedPackages(String content) {
+            final entries = <String>{};
+            String? name;
+            var fields = <String, String>{};
+            var description = <String>[];
+            var inPackages = false;
+            var sawPackages = false;
+            void flush() {
+              if (name == null) return;
+              final detail = description.isEmpty ? fields['description'] ?? '' : description.join(';');
+              if (fields['source'] == null || fields['version'] == null) throw FormatException('$name has no source or version');
+              entries.add(jsonEncode([name, fields['source'], detail, fields['version'], fields['description.url'] ?? '']));
+            }
+
+            for (final line in const LineSplitter().convert(content)) {
+            if (line.trim().isEmpty) continue;
+              final indent = line.length - line.trimLeft().length;
+              final text = line.trim();
+              final colon = text.indexOf(':');
+              final key = colon < 0 ? text : text.substring(0, colon);
+              final value = colon < 0 ? '' : text.substring(colon + 1).trim().replaceAll('"', '');
+              if (indent == 0 || (inPackages && indent == 2)) {
+                flush();
+                name = indent == 2 ? key : null;
+                fields = {};
+                description = [];
+                if (indent == 0) inPackages = line == 'packages:';
+                // 依存が無ければ pub は packages: {} と書く
+                sawPackages |= line == 'packages: {}';
+              } else if (inPackages && indent == 4) {
+                fields[key] = value;
+              } else if (inPackages && indent >= 6 && fields['description'] == '' && key != 'sha256') {
+                // description の下の行。sha256 は版から決まるので比べない
+                description.add('$key=$value');
+                fields['description.$key'] = value;
+              }
+            }
+            flush();
+            // 読めない形の lockfile を「新しく入る版が無い」とみなして通さないよう、packages: {} 以外で 1 つも読めなければ失敗させる
+            if (!sawPackages && entries.isEmpty && content.trim().isNotEmpty) throw const FormatException('no packages in pubspec.lock');
+            return entries;
+          }
+
+          Future<DateTime?> publishedAt(HttpClient client, String name, String version) async {
+            final request = await client.getUrl(Uri.parse('$pubDev/api/packages/${Uri.encodeComponent(name)}'));
+            request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.pub.v2+json');
+            final response = await request.close();
+            final body = await response.transform(utf8.decoder).join();
+            if (response.statusCode != 200) throw HttpException('failed to fetch $name from $pubDev: HTTP ${response.statusCode}');
+            final versions = ((jsonDecode(body) as Map<String, dynamic>)['versions'] as List<dynamic>).cast<Map<String, dynamic>>();
+            final published = versions.where((v) => v['version'] == version).map((v) => v['published'] as String?).firstOrNull;
+            return published == null ? null : DateTime.tryParse(published);
+          }
+
+          Future<void> main(List<String> args) async {
+            final cooldown = Duration(days: int.parse(args[0]));
+            if (cooldown.isNegative) throw ArgumentError('cooldown-days must be 0 or more');
+            // base に pubspec.lock が無い (新しく足す・移す) ときは、すべての版を新しく入る版として確かめる
+            if ((await Process.run('git', ['rev-parse', '--verify', 'HEAD^1'])).exitCode != 0) throw StateError('HEAD^1 not found');
+            final base = await Process.run('git', ['show', 'HEAD^1:./pubspec.lock']);
+            final baseLock = base.exitCode == 0 ? base.stdout as String : '';
+            final added = lockedPackages(File('pubspec.lock').readAsStringSync()).difference(lockedPackages(baseLock));
+            final client = HttpClient();
+            final failures = <String>[];
+            var checked = 0;
+            for (final entry in added) {
+              final [name, source, _, version, url] = (jsonDecode(entry) as List<dynamic>).cast<String>();
+              if (source == 'sdk') continue;
+              checked++;
+              if (source != 'hosted' || url != pubDev) {
+                // 取得元の URL は認証情報を含みうるので出さない (pubspec.lock で読める)
+                failures.add('$name $version: source is not $pubDev; release time cannot be checked');
+                continue;
+              }
+              final published = await publishedAt(client, name, version);
+              if (published == null) {
+                failures.add('$name $version: release time not found on $pubDev');
+              } else if (DateTime.now().toUtc().difference(published) < cooldown) {
+                failures.add('$name $version: released at ${published.toUtc().toIso8601String()}, less than ${cooldown.inDays} days ago');
+              }
+            }
+            client.close();
+            stdout.writeln('checked $checked added package version(s) against HEAD^1');
+            for (final f in failures) {
+              stderr.writeln('::error::$f');
+            }
+            if (failures.isNotEmpty) exit(1);
+          }
+          DART
+          mise exec flutter -- dart "${script}" "${COOLDOWN_DAYS}"
