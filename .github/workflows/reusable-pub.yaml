@@ -88,7 +88,7 @@ jobs:
 
           const pubDev = 'https://pub.dev';
 
-          // pubspec.lock の packages を [名前, 取得元, 取得元の詳細, 版] の JSON の集合で返す。pub が決まった形で書き出すので、インデントで読む
+          // pubspec.lock の packages を [名前, 取得元, 取得元の詳細, 版, registry の URL] の JSON の集合で返す。pub が決まった形で書き出すので、インデントで読む
           Set<String> lockedPackages(String content) {
             final entries = <String>{};
             String? name;
@@ -100,7 +100,7 @@ jobs:
               if (name == null) return;
               final detail = description.isEmpty ? fields['description'] ?? '' : description.join(';');
               if (fields['source'] == null || fields['version'] == null) throw FormatException('$name has no source or version');
-              entries.add(jsonEncode([name, fields['source'], detail, fields['version']]));
+              entries.add(jsonEncode([name, fields['source'], detail, fields['version'], fields['description.url'] ?? '']));
             }
 
             for (final line in const LineSplitter().convert(content)) {
@@ -116,12 +116,14 @@ jobs:
                 fields = {};
                 description = [];
                 if (indent == 0) inPackages = line == 'packages:';
-                sawPackages |= inPackages;
+                // 依存が無ければ pub は packages: {} と書く
+                sawPackages |= inPackages || line == 'packages: {}';
               } else if (inPackages && indent == 4) {
                 fields[key] = value;
               } else if (inPackages && indent >= 6 && fields['description'] == '' && key != 'sha256') {
                 // description の下の行。sha256 は版から決まるので比べない
                 description.add('$key=$value');
+                fields['description.$key'] = value;
               }
             }
             flush();
@@ -153,10 +155,10 @@ jobs:
             final failures = <String>[];
             var checked = 0;
             for (final entry in added) {
-              final [name, source, detail, version] = (jsonDecode(entry) as List<dynamic>).cast<String>();
+              final [name, source, _, version, url] = (jsonDecode(entry) as List<dynamic>).cast<String>();
               if (source == 'sdk') continue;
               checked++;
-              if (source != 'hosted' || !detail.split(';').contains('url=$pubDev')) {
+              if (source != 'hosted' || url != pubDev) {
                 // 取得元の URL は認証情報を含みうるので出さない (pubspec.lock で読める)
                 failures.add('$name $version: source is not $pubDev; release time cannot be checked');
                 continue;
