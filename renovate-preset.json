@@ -83,7 +83,7 @@
       "minimumReleaseAgeBuffer": "2 days"
     },
     {
-      "description": "mise.toml の [plugins] で commit に固定した plugin には公開日が無く、minimumReleaseAge を付けると常に止まり、同じ group の PR の自動 merge まで止める。plugin のコードは tool の install 時に実行され、PR の CI (mise lock 等) でも動くので、Dependency Dashboard で差分を読んで承認してから単独の PR にし、自動 merge しない。承認はブランチ名で照合されるので、ブランチ名に更新先の commit SHA を入れ、承認した後に upstream が進んでも別の承認を求める",
+      "description": "mise.toml の [plugins] で commit に固定した plugin には公開日が無く、minimumReleaseAge を付けると常に止まり、同じ group の PR の自動 merge まで止める。plugin のコードは tool の install 時に実行され、PR の CI (mise lock 等) でも動くので、Dependency Dashboard で差分を読んで承認してから単独の PR にし、自動 merge しない。承認はブランチ名で照合されるので、ブランチ名に更新先の commit SHA を入れ、承認した後に upstream が進んでも別の承認を求める。Renovate は mise.toml を変える更新の depName を mise lock の tool 名として渡し、plugin の depName は tool 名ではないので mise lock が失敗する。mise.lock は PR の mise-lock workflow が再生成するので、Renovate では更新しない",
       "matchManagers": [
         "custom.regex"
       ],
@@ -97,7 +97,8 @@
       "minimumReleaseAge": null,
       "dependencyDashboardApproval": true,
       "branchTopic": "{{{depNameSanitized}}}-{{{newDigest}}}",
-      "automerge": false
+      "automerge": false,
+      "skipArtifactsUpdate": true
     }
   ],
   "customDatasources": {
@@ -163,7 +164,7 @@
     },
     {
       "customType": "regex",
-      "description": "mise.toml の [tools] の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する。inline table は version が先頭のキーのときだけ読む (後ろのキーの文字列の中の version = を読まないため)",
+      "description": "mise.toml の [tools] の op (1Password CLI) を、公式のリリース履歴ページから公開日付きで更新する。inline table は version が先頭のキーのときだけ読む (後ろのキーの文字列の中の version = を読まないため)。Renovate は mise.toml を変える更新の depName を、manager を問わず mise lock の tool 名として渡すので、depName は mise.toml の tool 名と同じ op にする",
       "managerFilePatterns": [
         "/^mise\\.toml$/"
       ],
@@ -172,7 +173,7 @@
         "(?:^|\\n)[ \\t]*op[ \\t]*=[ \\t]*(?:\\{[ \\t]*version[ \\t]*=[ \\t]*)?\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "matchStringsStrategy": "recursive",
-      "depNameTemplate": "1password-cli",
+      "depNameTemplate": "op",
       "datasourceTemplate": "custom.onepassword-cli"
     },
     {
