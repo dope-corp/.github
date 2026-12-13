@@ -117,7 +117,7 @@ jobs:
                 description = [];
                 if (indent == 0) inPackages = line == 'packages:';
                 // 依存が無ければ pub は packages: {} と書く
-                sawPackages |= inPackages || line == 'packages: {}';
+                sawPackages |= line == 'packages: {}';
               } else if (inPackages && indent == 4) {
                 fields[key] = value;
               } else if (inPackages && indent >= 6 && fields['description'] == '' && key != 'sha256') {
@@ -127,8 +127,8 @@ jobs:
               }
             }
             flush();
-            // 読めない形の lockfile を「新しく入る版が無い」とみなして通さないよう、packages が無ければ失敗させる
-            if (!sawPackages && content.trim().isNotEmpty) throw const FormatException('no packages section in pubspec.lock');
+            // 読めない形の lockfile を「新しく入る版が無い」とみなして通さないよう、packages: {} 以外で 1 つも読めなければ失敗させる
+            if (!sawPackages && entries.isEmpty && content.trim().isNotEmpty) throw const FormatException('no packages in pubspec.lock');
             return entries;
           }
 

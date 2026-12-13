@@ -86,13 +86,13 @@ jobs:
       mise-version: 2026.11.8
 ```
 
-| workflow                     | 呼び出し側の trigger                                                                                     | 呼び出し側の job の `permissions`                  | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
-| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                     | `contents: read`                                   | `gitleaks`                                           |
-| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                       | `contents: read`                                   | `prek`                                               |
-| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                        | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
-| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow | `contents: read`                                   | `ruby`                                               |
-| `reusable-pub.yaml`          | `pull_request` の `paths` に `pubspec.lock` と呼び出し側の workflow                                      | `contents: read`                                   | `flutter`                                            |
+| workflow                     | 呼び出し側の trigger                                                                                                                          | 呼び出し側の job の `permissions`                  | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                                                          | `contents: read`                                   | `gitleaks`                                           |
+| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                                                            | `contents: read`                                   | `prek`                                               |
+| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                             | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
+| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                      | `contents: read`                                   | `ruby`                                               |
+| `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow | `contents: read`                                   | `flutter`                                            |
 
 本体は呼び出し側の `mise.toml` と `mise.lock` でツールを入れるので、上の列のツールを `[tools]` に固定して `mise.lock` に含めます (dope-corp/template から作ったリポジトリでは固定済み)。
 
