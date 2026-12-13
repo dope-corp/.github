@@ -131,7 +131,9 @@ gh release create "${next}" --repo "${repo}" --verify-tag --generate-notes
 '''
 
 [hooks]
-postinstall = "prek install"
+# CI では git hook を入れない。CI は prek を直接実行し、prek を入れない job では prek install が失敗して警告になる。
+# Windows の cmd は [ ] を解釈できないので、run_windows では条件を付けない
+postinstall = { run = '[ -n "${CI:-}" ] || prek install', run_windows = "prek install" }
 
 [settings]
 lockfile = true
