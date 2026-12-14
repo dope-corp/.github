@@ -58,8 +58,26 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      # pubspec.lock を変えない PR には新しく入る版が無いので、flutter を入れずに終える。
+      # 依存を実行する job がこの検査を待つ構成でも、そうした PR を遅らせないため
+      - name: Check for pubspec.lock changes
+        id: lock
+        run: |
+          # working-directory の指定の誤りや symlink で、検査せずに成功しないよう、追跡された通常のファイルであることを先に確かめる
+          entry="$(git ls-files --stage -- pubspec.lock)"
+          if [[ "${entry:0:6}" != 100644 && "${entry:0:6}" != 100755 ]]; then
+            echo "::error::pubspec.lock is not a tracked regular file in this directory"
+            exit 1
+          fi
+          if git diff --quiet HEAD^1 HEAD -- pubspec.lock; then
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          fi
+
       # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある
       - name: Install mise
+        if: ${{ steps.lock.outputs.changed == 'true' }}
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -78,6 +96,7 @@ jobs:
       # 公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にする。Flutter SDK が供給する sdk の
       # package は Flutter の版の更新とともに変わり、pub.dev に公開日が無いので対象外にする
       - name: Check package release age
+        if: ${{ steps.lock.outputs.changed == 'true' }}
         env:
           COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
         run: |
