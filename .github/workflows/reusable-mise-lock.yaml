@@ -105,21 +105,30 @@ jobs:
           mise install flutter
           mise exec flutter -- flutter pub get
 
+      # lockfile 形式 5 の mise.lock は、npm・PyPI のツールの依存グラフを .mise/locks/ の sidecar に書き、mise.lock と一緒に
+      # commit する。sidecar の追加と削除も差分に含めるため、index に載せてから比べる (呼び出し元の .gitignore で .mise/locks/ を
+      # 追跡していなければ git add が失敗する)
       - name: Check for changes
         id: diff
         env:
           PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
         run: |
-          lock_files=(mise.lock)
+          lock_paths=(mise.lock)
           if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
             # ./src・src/・. 等の書き方に依らず、リポジトリのルートからのパスにする
-            lock_files+=("$(git -C "${PUB_WORKING_DIRECTORY}" rev-parse --show-prefix)pubspec.lock")
+            prefix="$(git -C "${PUB_WORKING_DIRECTORY}" rev-parse --show-prefix)"
+            lock_paths+=("${prefix}pubspec.lock")
           fi
-          if git diff --quiet -- "${lock_files[@]}"; then
+          tracked_sidecars="$(git ls-files -- .mise/locks)"
+          if [[ -e .mise/locks || -n "${tracked_sidecars}" ]]; then
+            lock_paths+=(.mise/locks)
+          fi
+          git add -A -- "${lock_paths[@]}"
+          if git diff --cached --quiet; then
             echo "changed=false" >> "${GITHUB_OUTPUT}"
           else
             echo "changed=true" >> "${GITHUB_OUTPUT}"
-            git diff --binary -- "${lock_files[@]}" > "${RUNNER_TEMP}/lock-files.patch"
+            git diff --cached --binary > "${RUNNER_TEMP}/lock-files.patch"
           fi
 
       - name: Upload lock file changes
@@ -163,8 +172,8 @@ jobs:
           name: lock-files-patch
           path: ${{ runner.temp }}/lock-files
 
-      # 差分は PR のコードを実行した job が作ったものなので、lock file の内容の変更だけを受け付ける
-      # (ほかのファイル・名前の変更・作成と削除・mode の変更を含む差分は、適用せずに失敗させる)
+      # 差分は PR のコードを実行した job が作ったものなので、lock file の内容の変更と、.mise/locks/ の sidecar の通常のファイルの
+      # 追加・変更・削除だけを受け付ける (ほかのファイル・名前の変更・mode の変更・symlink を含む差分は、適用せずに失敗させる)
       - name: Apply lock file changes
         env:
           PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
@@ -172,22 +181,33 @@ jobs:
           # ./src・src/・. 等の書き方に依らず、git apply --numstat と同じリポジトリのルートからのパスで比べる
           pub_lock=""
           if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
-            pub_lock="$(git -C "${PUB_WORKING_DIRECTORY}" rev-parse --show-prefix)pubspec.lock"
+            prefix="$(git -C "${PUB_WORKING_DIRECTORY}" rev-parse --show-prefix)"
+            pub_lock="${prefix}pubspec.lock"
           fi
           patch_file="${RUNNER_TEMP}/lock-files/lock-files.patch"
-          git apply --numstat "${patch_file}" > "${RUNNER_TEMP}/lock-files.numstat"
-          summary="$(git apply --summary "${patch_file}")"
+          # -z: 日本語等を含むパスを引用・エスケープせずに読む
+          git apply --numstat -z "${patch_file}" > "${RUNNER_TEMP}/lock-files.numstat"
+          git apply --summary "${patch_file}" > "${RUNNER_TEMP}/lock-files.summary"
           unexpected=false
-          while IFS=$'\t' read -r _added _deleted path; do
-            if [[ "${path}" != mise.lock && ( -z "${pub_lock}" || "${path}" != "${pub_lock}" ) ]]; then
+          paths=()
+          while IFS=$'\t' read -r -d '' _added _deleted path; do
+            paths+=("${path}")
+            if [[ "${path}" == *..* ]]; then
+              unexpected=true
+            elif [[ "${path}" != mise.lock && "${path}" != .mise/locks/* && ( -z "${pub_lock}" || "${path}" != "${pub_lock}" ) ]]; then
               unexpected=true
             fi
           done < "${RUNNER_TEMP}/lock-files.numstat"
-          if [[ "${unexpected}" == true || -n "${summary}" ]]; then
-            echo "::error::the patch from the mise-lock job changes files other than the lock files"
+          while IFS= read -r line; do
+            if [[ ! "${line}" =~ ^\ (create|delete)\ mode\ 100644\ \.mise/locks/[^\"]+$ ]]; then
+              unexpected=true
+            fi
+          done < "${RUNNER_TEMP}/lock-files.summary"
+          if [[ "${unexpected}" == true || "${#paths[@]}" -eq 0 ]]; then
+            echo "::error::the patch from the mise-lock job changes files other than the lock files and their sidecars"
             exit 1
           fi
-          git apply "${patch_file}"
+          git apply --index "${patch_file}"
 
       - name: Create GitHub App token
         id: app-token
@@ -211,10 +231,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           # lock file だけの機械的な commit で、hook の検査やテストを走らせない
           # (同じ検査はこの push で起動する CI が行う)
-          git add mise.lock
+          # Apply lock file changes が検査した差分を git apply --index で index に載せているので、それだけを commit する
           message="chore: update mise.lock"
-          if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
-            git add "${PUB_WORKING_DIRECTORY}/pubspec.lock"
+          if [[ -n "${PUB_WORKING_DIRECTORY}" ]] && ! git diff --cached --quiet -- "${PUB_WORKING_DIRECTORY}/pubspec.lock"; then
             message="chore: update mise.lock and pubspec.lock"
           fi
           git -c core.hooksPath=/dev/null commit -m "${message}"
