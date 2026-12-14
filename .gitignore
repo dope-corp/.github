@@ -21,6 +21,8 @@
 !/.github/workflows/reusable-bundler.yaml
 !/.github/workflows/reusable-pub.yaml
 !/.github/workflows/reusable-testflight.yaml
+!/.github/workflows/reusable-actions-lint.yaml
+!/.github/workflows/reusable-mise-lock.yaml
 !/.github/SECURITY.md
 
 !/.config/
