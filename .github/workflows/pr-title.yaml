@@ -9,14 +9,20 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # cancel された check run は同じ commit に残り、Renovate はそれを未完了とみなして CI が通っても自動 merge しない。
+  # edited (タイトル・本文・base branch の編集) は同じ commit のまま起きるので run ごとの group にし、ほかの run を待たせも cancel もしない。
+  # PR 番号の group には edited 以外 (opened・synchronize・reopened) の run を入れ、cancel は前の commit の run だけが対象になる push (synchronize) に限る
+  group: ${{ github.workflow }}-caller-${{ github.event.action == 'edited' && github.run_id || github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 # job の name は required status check の名前になる (reusable workflow を呼ぶ job は "<この job の name> / <本体の job の name>")。
 # 変えるときは ruleset と .github/jactionlint.yaml の required-checks も揃える
 jobs:
   pr-title:
     name: pr-title
+    # edited は本文だけの編集 (Renovate は PR を作った後や push の後に本文を書き換える) でも起きるので、
+    # タイトルが変わったときと、検査の設定を読む merge commit が変わる base branch の変更のときだけ検査し直す
+    if: ${{ github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null }}
     permissions:
       contents: read
     uses: $/.github/workflows/reusable-pr-title.yaml
