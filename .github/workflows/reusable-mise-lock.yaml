@@ -2,7 +2,7 @@ name: mise lock (reusable)
 
 # mise.toml を変えた pull request で、版は変えずに mise.lock の checksum と URL を作り直し、PR のブランチに commit する。
 # pub-working-directory を渡すと、flutter の版が変わった PR では pubspec.lock も作り直す。
-# pull_request (closed を除く) から呼ぶ前提
+# pull_request (closed を除く) から、1 つの workflow run で 1 回だけ呼ぶ前提 (job 間で受け渡す artifact の名前が run の中で固定のため)
 on:
   workflow_call:
     inputs:
@@ -82,9 +82,15 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          # pipe だと、grep -q が先に終わったときに git diff が SIGPIPE で終わり、shell: bash の pipefail で不一致と判定されうるので、差分を変数に受ける
-          toml_diff="$(git diff "${BASE_SHA}...HEAD" -- mise.toml)"
-          if grep -qE '^[+-]flutter = ' <<< "${toml_diff}"; then
+          # mise.toml の書き方 (inline table・[tools.flutter] 等) に依らず、mise lock が解決した版を merge base と比べる
+          # $3 は awk のフィールドで、shell に展開させない
+          # shellcheck disable=SC2016
+          flutter_version='/^\[\[tools\.flutter\]\]/ { section = 1; next } /^\[/ { section = 0 } section && /^version = / { gsub(/"/, "", $3); print $3; exit }'
+          merge_base="$(git merge-base "${BASE_SHA}" HEAD)"
+          base_lock="$(git show "${merge_base}:mise.lock" 2>/dev/null || true)"
+          base_version="$(awk "${flutter_version}" <<< "${base_lock}")"
+          head_version="$(awk "${flutter_version}" mise.lock)"
+          if [[ "${base_version}" != "${head_version}" ]]; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
           else
             echo "changed=false" >> "${GITHUB_OUTPUT}"
@@ -106,7 +112,8 @@ jobs:
         run: |
           lock_files=(mise.lock)
           if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
-            lock_files+=("${PUB_WORKING_DIRECTORY}/pubspec.lock")
+            # ./src・src/・. 等の書き方に依らず、リポジトリのルートからのパスにする
+            lock_files+=("$(git -C "${PUB_WORKING_DIRECTORY}" rev-parse --show-prefix)pubspec.lock")
           fi
           if git diff --quiet -- "${lock_files[@]}"; then
             echo "changed=false" >> "${GITHUB_OUTPUT}"
@@ -162,7 +169,11 @@ jobs:
         env:
           PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
         run: |
-          pub_lock="${PUB_WORKING_DIRECTORY:+${PUB_WORKING_DIRECTORY}/pubspec.lock}"
+          # ./src・src/・. 等の書き方に依らず、git apply --numstat と同じリポジトリのルートからのパスで比べる
+          pub_lock=""
+          if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
+            pub_lock="$(git -C "${PUB_WORKING_DIRECTORY}" rev-parse --show-prefix)pubspec.lock"
+          fi
           patch_file="${RUNNER_TEMP}/lock-files/lock-files.patch"
           git apply --numstat "${patch_file}" > "${RUNNER_TEMP}/lock-files.numstat"
           summary="$(git apply --summary "${patch_file}")"

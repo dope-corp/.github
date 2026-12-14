@@ -127,7 +127,7 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 | `app-client-id`            | push する GitHub App の client ID (必須。例 `${{ vars.MISE_LOCK_APP_CLIENT_ID }}`)                                                      |
 | `app-private-key` (secret) | push する GitHub App の秘密鍵 (必須)                                                                                                    |
 
-App は、push 先のリポジトリに `contents: write` で入れます。push の commit の author は `github-actions[bot]@users.noreply.github.com` なので、Renovate がこの commit で PR を編集済みとみなして rebase と自動 merge をやめないよう、呼び出し側の `.github/renovate.json` の `gitIgnoredAuthors` に入れます。
+1 つの workflow run で 1 回だけ呼びます (job 間で受け渡す artifact の名前が run の中で固定のため)。`pubspec.lock` の作り直しは pub の公開日の制限を受けないので、`pub-working-directory` を渡すリポジトリでは、`.github/renovate.json` で flutter の更新を自動 merge から外し (`matchDepNames: ["flutter"]` に `automerge: false`)、作り直した差分を人がレビューします。App は、push 先のリポジトリに `contents: write` で入れます。push の commit の author は `github-actions[bot]@users.noreply.github.com` なので、Renovate がこの commit で PR を編集済みとみなして rebase と自動 merge をやめないよう、呼び出し側の `.github/renovate.json` の `gitIgnoredAuthors` に入れます。
 
 `reusable-bundler.yaml` は、Renovate の lock file maintenance のように `Gemfile.lock` だけを変える PR の gem の更新を、自動 merge の前に検証します。次を順に行います。
 
