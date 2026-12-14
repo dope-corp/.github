@@ -4,16 +4,18 @@
 
 dope-corp のリポジトリが共通で使う設定です。各リポジトリは、ここの Renovate preset と reusable workflow を版を固定して参照し、Renovate の更新 PR で新しい版を取り込みます。issue・PR の雛形と `SECURITY.md` は、organization の既定として自動で適用されます。
 
-| ファイル                                                                               | 内容                                                                                                         |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `renovate-preset.json`                                                                 | Renovate の共通設定                                                                                          |
-| `.github/workflows/reusable-gitleaks.yaml`                                             | 履歴全体の secret スキャン                                                                                   |
-| `.github/workflows/reusable-pr-title.yaml`                                             | PR タイトル (と squash merge の commit title) を commitlint で検査する                                       |
-| `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする          |
-| `.github/workflows/reusable-bundler.yaml`                                              | bundler を使うリポジトリで、`Gemfile.lock` に新しく入る gem の公開日を確かめ、gem を入れて動くことを確かめる |
-| `.github/workflows/reusable-pub.yaml`                                                  | Flutter / Dart のリポジトリで、`pubspec.lock` に新しく入る package の版の公開日を確かめる                    |
-| `.github/workflows/reusable-testflight.yaml`                                           | iOS アプリを mise のタスクでビルド・署名し、TestFlight へ上げる                                              |
-| `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                         |
+| ファイル                                                                               | 内容                                                                                                            |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `renovate-preset.json`                                                                 | Renovate の共通設定                                                                                             |
+| `.github/workflows/reusable-gitleaks.yaml`                                             | 履歴全体の secret スキャン                                                                                      |
+| `.github/workflows/reusable-pr-title.yaml`                                             | PR タイトル (と squash merge の commit title) を commitlint で検査する                                          |
+| `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする             |
+| `.github/workflows/reusable-bundler.yaml`                                              | bundler を使うリポジトリで、`Gemfile.lock` に新しく入る gem の公開日を確かめ、gem を入れて動くことを確かめる    |
+| `.github/workflows/reusable-pub.yaml`                                                  | Flutter / Dart のリポジトリで、`pubspec.lock` に新しく入る package の版の公開日を確かめる                       |
+| `.github/workflows/reusable-actions-lint.yaml`                                         | workflow を zizmor と jactionlint で online の検査込みで検査する                                                |
+| `.github/workflows/reusable-mise-lock.yaml`                                            | `mise.toml` を変えた PR で `mise.lock` (Flutter では `pubspec.lock` も) を作り直し、PR のブランチに commit する |
+| `.github/workflows/reusable-testflight.yaml`                                           | iOS アプリを mise のタスクでビルド・署名し、TestFlight へ上げる                                                 |
+| `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                            |
 
 新しいリポジトリは [dope-corp/template](https://github.com/dope-corp/template) から作り、下の「使い方」に従ってここを参照します。
 
@@ -87,14 +89,16 @@ jobs:
       mise-version: 2026.11.8
 ```
 
-| workflow                     | 呼び出し側の trigger                                                                                                                          | 呼び出し側の job の `permissions`                  | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
-| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                                                          | `contents: read`                                   | `gitleaks`                                           |
-| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                                                            | `contents: read`                                   | `prek`                                               |
-| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                             | `contents: read`・`actions: read`・`issues: write` | `gh`                                                 |
-| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                      | `contents: read`                                   | `ruby`                                               |
-| `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow | `contents: read`                                   | `flutter`                                            |
-| `reusable-testflight.yaml`   | 配信する branch への `push` (例 `release/**`)、`workflow_dispatch`、`workflow_call`                                                           | `actions: read`・`contents: read`                  | `fnox`・`ruby` と、ビルドに使うツール                |
+| workflow                     | 呼び出し側の trigger                                                                                                                          | 呼び出し側の job の `permissions`                     | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                                                          | `contents: read`                                      | `gitleaks`                                           |
+| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                                                            | `contents: read`                                      | `prek`                                               |
+| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                             | `contents: read`・`actions: read`・`issues: write`    | `gh`                                                 |
+| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                      | `contents: read`                                      | `ruby`                                               |
+| `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow | `contents: read`                                      | `flutter`                                            |
+| `reusable-actions-lint.yaml` | `pull_request` (`paths` に `.github/**`・`.pre-commit-config.yaml`・`mise.toml`・`mise.lock`) と `workflow_dispatch`                          | `contents: read`                                      | `zizmor`・`jactionlint`・`shellcheck`                |
+| `reusable-mise-lock.yaml`    | `pull_request` の `types: [opened, synchronize, reopened, closed]` と `paths` に `mise.toml`。job は `closed` で skip する                    | `contents: read` (push は GitHub App の token で行う) | なし                                                 |
+| `reusable-testflight.yaml`   | 配信する branch への `push` (例 `release/**`)、`workflow_dispatch`、`workflow_call`                                                           | `actions: read`・`contents: read`                     | `fnox`・`ruby` と、ビルドに使うツール                |
 
 本体は呼び出し側の `mise.toml` と `mise.lock` でツールを入れるので、上の列のツールを `[tools]` に固定して `mise.lock` に含めます (dope-corp/template から作ったリポジトリでは固定済み)。
 
@@ -112,6 +116,18 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 `reusable-gitleaks.yaml` は、共通の入力のほかに `timeout-minutes` (job の timeout の分数、既定 10) を受け取ります。履歴が大きく、空の runner で全履歴の clone に時間がかかるリポジトリで延ばします。
 
 `reusable-pr-title.yaml` は、呼び出し側の `.pre-commit-config.yaml` にある commitlint の `commit-msg` hook (`id: commitlint`) が入れた commitlint で、`.config/commitlint.config.mjs` の規則を使って、PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを検査します。hook の `entry`・`args` は使いません。hook は dope-corp/template と同じく `language: node` で commitlint を入れる形にし、`mise.toml` で prek 0.5.1 以上 (`prek exec` と、hook の `env` を依存の install にも渡す挙動を使うため) を固定します。hook には、npm 11.10 以上を同梱する Node.js の版を `language_version` に `# renovate: depName=node` を付けて固定し、`env` で `npm_config_min_release_age: "7"` と `npm_config_ignore_scripts: "true"` を渡します。前者が無いと、commitlint が引く依存を runner にある Node.js の npm が解決し、その npm が 11.10 未満なら 7 日の猶予がかかりません。後者は、commitlint の依存の install script が手元と runner で動かないようにします (commitlint とその依存は install script を要さない)。手元の commit と違い、`Merge branch ...`・`Revert ...` 等も commitlint の既定の除外 (`defaultIgnores`) を外して検査します。除外は workflow が外すので、呼び出し側の設定に `defaultIgnores` を書く必要はありません。
+
+`reusable-actions-lint.yaml` は、prek の hook が commit を GitHub API に依存させないよう offline で行う検査を、online の検査 (impostor commit・既知の脆弱な action・参照先の action の照会) を含めて行います。job は `zizmor` と `jactionlint` で、設定は呼び出し側の `.github/zizmor.yml` と `.github/jactionlint.yaml` を使います。
+
+`reusable-mise-lock.yaml` は、`mise.toml` を変えた PR (主に Renovate のツールの更新) で、版は変えずに `mise lock` で `mise.lock` の checksum と URL を作り直し、PR のブランチに commit します。`pub-working-directory` を渡すと、flutter の版が変わった PR ではそのディレクトリで `flutter pub get` を実行し、`pubspec.lock` も作り直します。PR のツールや SDK を実行する job (`mise-lock`) と、差分を検査して push する job (`push-lock-files`) を分けています。push に使う GitHub App の秘密鍵は、後者にだけ渡ります。後者は、lock file の内容の変更以外を含む差分を拒否します。PR のブランチの先端が処理した commit のままのときだけ push します。default branch と `release/**` を head にする PR と、fork からの PR には push しません。`GITHUB_TOKEN` の push では次の CI が承認待ちになるので、GitHub App の token で push します。入力は、共通の入力のほかに次のものです。`mise-version` は必須です (`mise lock` が書く内容は mise の版で変わるため)。
+
+| 入力・secret               | 内容                                                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `pub-working-directory`    | flutter の版が変わったときに `pubspec.lock` を作り直すディレクトリ (リポジトリのルートからのパス。例 `src`)。空 (既定) なら作り直さない |
+| `app-client-id`            | push する GitHub App の client ID (必須。例 `${{ vars.MISE_LOCK_APP_CLIENT_ID }}`)                                                      |
+| `app-private-key` (secret) | push する GitHub App の秘密鍵 (必須)                                                                                                    |
+
+App は、push 先のリポジトリに `contents: write` で入れます。push の commit の author は `github-actions[bot]@users.noreply.github.com` なので、Renovate がこの commit で PR を編集済みとみなして rebase と自動 merge をやめないよう、呼び出し側の `.github/renovate.json` の `gitIgnoredAuthors` に入れます。
 
 `reusable-bundler.yaml` は、Renovate の lock file maintenance のように `Gemfile.lock` だけを変える PR の gem の更新を、自動 merge の前に検証します。次を順に行います。
 

@@ -1,0 +1,217 @@
+name: mise lock (reusable)
+
+# mise.toml を変えた pull request で、版は変えずに mise.lock の checksum と URL を作り直し、PR のブランチに commit する。
+# pub-working-directory を渡すと、flutter の版が変わった PR では pubspec.lock も作り直す。
+# pull_request (closed を除く) から呼ぶ前提
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: job の runs-on に渡す値を JSON で書く (例 "ubuntu-latest"、"self-hosted")
+        type: string
+        default: '"ubuntu-latest"'
+      mise-version:
+        description: mise 本体の版。mise lock が書く内容は版で変わるので、呼び出し元の CI と揃えて pin する
+        type: string
+        required: true
+      pub-working-directory:
+        description: flutter の版が変わったときに pubspec.lock を作り直すディレクトリ (リポジトリのルートからのパス)。空なら作り直さない
+        type: string
+        default: ""
+      app-client-id:
+        description: PR のブランチに push する GitHub App の client ID
+        type: string
+        required: true
+    secrets:
+      app-private-key:
+        description: PR のブランチに push する GitHub App の秘密鍵
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mise-lock:
+    name: mise-lock
+    # この job は PR が指定したツール・SDK と mise.toml の hook を実行するので、push に使う GitHub App の秘密鍵を渡さない。
+    # lock file の差分を artifact で後の job に渡し、PR のコードを実行しないその job が検査して push する
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      # PR のコードを実行するので、checkout に認証情報を残さない
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          # flutter の pin が PR で変わったかを base との merge base から比べるため
+          fetch-depth: ${{ inputs.pub-working-directory == '' && 1 || 0 }}
+
+      # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある。
+      # 古い mise.lock のまま mise install すると checksum の不一致で失敗しうるため、mise 本体だけを入れる (install: false)
+      - name: Install mise
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          # 版によって mise lock が書く内容が変わるので、呼び出し元が pin する
+          version: ${{ inputs.mise-version }}
+          # version が空のときも、preset と同じく公開から 7 日たった版に限る
+          minimum_release_age: 7d
+          install: false
+          cache: false
+
+      # バージョンは変えず、mise.lock の checksum / URL だけを再生成する (バージョンの更新は Renovate が行う)
+      - name: Run mise lock
+        env:
+          # mise の GitHub API アクセス (release の取得・SLSA 検証) を認証付きにし、runner の共有 IP で無認証の rate limit (60 req/h) に当たらないようにする
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise lock
+
+      # flutter の版が変わると SDK が固定する依存 (test_api 等) も変わり、CI の `flutter pub get --enforce-lockfile` が失敗するため、
+      # pubspec.lock も再解決する。pub は公開日で解決を絞れないので、再解決は flutter の更新に限る
+      # (呼び出し元は flutter の更新を自動 merge せず、この差分を人がレビューする)
+      - name: Check for flutter version change
+        id: flutter
+        if: ${{ inputs.pub-working-directory != '' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # pipe だと、grep -q が先に終わったときに git diff が SIGPIPE で終わり、shell: bash の pipefail で不一致と判定されうるので、差分を変数に受ける
+          toml_diff="$(git diff "${BASE_SHA}...HEAD" -- mise.toml)"
+          if grep -qE '^[+-]flutter = ' <<< "${toml_diff}"; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # PR が指定した flutter SDK と mise.toml の install hook を実行するため、write 権限の token は渡さない
+      # (flutter は storage.googleapis.com から取得し、mise.lock の checksum で検証する)
+      - name: Update pubspec.lock
+        if: ${{ steps.flutter.outputs.changed == 'true' }}
+        working-directory: ${{ inputs.pub-working-directory }}
+        run: |
+          mise install flutter
+          mise exec flutter -- flutter pub get
+
+      - name: Check for changes
+        id: diff
+        env:
+          PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
+        run: |
+          lock_files=(mise.lock)
+          if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
+            lock_files+=("${PUB_WORKING_DIRECTORY}/pubspec.lock")
+          fi
+          if git diff --quiet -- "${lock_files[@]}"; then
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+            git diff --binary -- "${lock_files[@]}" > "${RUNNER_TEMP}/lock-files.patch"
+          fi
+
+      - name: Upload lock file changes
+        if: ${{ steps.diff.outputs.changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lock-files-patch
+          path: ${{ runner.temp }}/lock-files.patch
+          if-no-files-found: error
+          retention-days: 1
+          # job を再実行したときに、前の実行の同名の artifact で失敗しないよう置き換える
+          overwrite: true
+
+  push-lock-files:
+    name: push-lock-files
+    needs: mise-lock
+    # GITHUB_TOKEN の push で起動する pull_request の run は承認待ちになるので、専用の GitHub App の token で push して CI を承認なしで起動する。
+    # fork からの PR には secret が渡らず push もできないため飛ばす。
+    # head が main や release/** の PR (main から release/x への PR 等) には push しない。App の push はそのブランチの push で起動する workflow (ビルドや配信) も起動するため
+    if: >-
+      ${{
+        needs.mise-lock.outputs.changed == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        && github.event.pull_request.head.ref != github.event.repository.default_branch
+        && !startsWith(github.event.pull_request.head.ref, 'release/')
+      }}
+    permissions:
+      contents: read # push は App の token で行う
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 10
+    steps:
+      # push は後のステップで token を渡して行うので、checkout に認証情報を残さない
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Download lock file changes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lock-files-patch
+          path: ${{ runner.temp }}/lock-files
+
+      # 差分は PR のコードを実行した job が作ったものなので、lock file の内容の変更だけを受け付ける
+      # (ほかのファイル・名前の変更・作成と削除・mode の変更を含む差分は、適用せずに失敗させる)
+      - name: Apply lock file changes
+        env:
+          PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
+        run: |
+          pub_lock="${PUB_WORKING_DIRECTORY:+${PUB_WORKING_DIRECTORY}/pubspec.lock}"
+          patch_file="${RUNNER_TEMP}/lock-files/lock-files.patch"
+          git apply --numstat "${patch_file}" > "${RUNNER_TEMP}/lock-files.numstat"
+          summary="$(git apply --summary "${patch_file}")"
+          unexpected=false
+          while IFS=$'\t' read -r _added _deleted path; do
+            if [[ "${path}" != mise.lock && ( -z "${pub_lock}" || "${path}" != "${pub_lock}" ) ]]; then
+              unexpected=true
+            fi
+          done < "${RUNNER_TEMP}/lock-files.numstat"
+          if [[ "${unexpected}" == true || -n "${summary}" ]]; then
+            echo "::error::the patch from the mise-lock job changes files other than the lock files"
+            exit 1
+          fi
+          git apply "${patch_file}"
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }} # zizmor: ignore[secrets-outside-env] 呼び出し元は environment を作らず repository の secret を渡す
+          permission-contents: write
+
+      # mise.toml を変えた PR のブランチに直接 commit して lock file を追従させる。
+      # この commit で Renovate が PR を「編集された」とみなして rebase と自動 merge をやめないよう、
+      # 呼び出し元は .github/renovate.json の gitIgnoredAuthors にこの commit の author を登録する
+      - name: Push lock file updates to the pull request branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # lock file だけの機械的な commit で、hook の検査やテストを走らせない
+          # (同じ検査はこの push で起動する CI が行う)
+          git add mise.lock
+          message="chore: update mise.lock"
+          if [[ -n "${PUB_WORKING_DIRECTORY}" ]]; then
+            git add "${PUB_WORKING_DIRECTORY}/pubspec.lock"
+            message="chore: update mise.lock and pubspec.lock"
+          fi
+          git -c core.hooksPath=/dev/null commit -m "${message}"
+          # 書き込みできる token をコマンドラインに載せない (self-hosted runner のプロセス一覧から見える) よう、環境変数の git 設定で渡す。
+          # ブランチの先端がこの run の commit のままのときだけ更新する。待つ間にブランチが古い commit へ戻されていると、
+          # その上に lock file の commit を足す push は fast-forward として通り、取り除いた commit を戻してしまうため
+          credentials="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${credentials}" \
+            git -c core.hooksPath=/dev/null push --force-with-lease="refs/heads/${HEAD_REF}:${HEAD_SHA}" origin "HEAD:refs/heads/${HEAD_REF}"
