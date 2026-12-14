@@ -150,6 +150,8 @@ job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: r
 
 `reusable-pub.yaml` は、PR の `pubspec.lock` に新しく入る package の版 (追加・版の変更・取得元の変更。直接と間接の依存を問わない) が、公開から `cooldown-days` 日 (既定 7) たっていることを pub.dev の API で確かめます。pub には公開日で版を絞る仕組みが無く、Renovate の preset の `minimumReleaseAge` は更新する直接依存の版にしか効かないので、Renovate が `pubspec.lock` を作り直すと間接依存に公開から間もない版が入りえます。この check が失敗すると、preset の設定 (`platformAutomerge: false`) では Renovate が check の結果を見て PR を自動では merge しません。確かめた版のまま `cooldown-days` 日たてば、CI を再実行して通ります (Renovate が `pubspec.lock` を作り直すと、新しく公開された別の版が入って再び失敗しうる)。公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にします。Flutter SDK が供給する `sdk` の package は対象外です。比べる元は PR を base に merge した commit の親 (merge 先の base) なので、`pull_request` (`closed` を除く) からだけ呼べます。base に `pubspec.lock` が無ければ、すべての版を確かめます。確かめた版がそのまま入るのは、依存を `flutter pub get --enforce-lockfile` で入れる場合です。`reusable-bundler.yaml` と同じく、`paths` を絞るのは check を ruleset の required checks にしない前提です。入力は、共通の入力のほかに `working-directory` (`pubspec.lock` があるディレクトリ、必須) と `cooldown-days` です。公開から 7 日未満の修正版を入れる脆弱性の修正では失敗するので、内容を確かめて手で merge します。
 
+`pubspec.lock` を変えない PR では、flutter を入れずに数秒で成功します。そのため、依存を取得して実行する job (test・analyze・build) の `needs` に置き、公開日を確かめる前に PR の依存のコードを動かさないようにできます。このときは `paths` を絞らずに呼び、push や `workflow_dispatch` では呼ばないようにします (`pull_request` 以外では失敗するため)。
+
 `reusable-testflight.yaml` は、iOS アプリを署名して TestFlight へ上げます。ビルドと署名の手順は呼び出し側の mise のタスクが持ち、本体は `pre-deploy-tasks` の各タスク → `install-gems` → `deploy-beta` → `deploy-metadata` の順に呼びます。呼び出し側は次のタスクを用意します。
 
 - `install-gems`: fastlane 等の gem を入れる。
