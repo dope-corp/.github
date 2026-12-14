@@ -2,7 +2,8 @@ name: PR title (reusable)
 
 # 呼び出し元の .pre-commit-config.yaml にある commitlint の commit-msg hook (id: commitlint) の環境と、
 # .config/commitlint.config.mjs の規則で PR タイトルを検査する。
-# pull_request の edited・synchronize でも呼ぶ前提 (タイトルの変更と、head の commit ごとに付く required check のため)
+# pull_request の edited・synchronize でも呼ぶ前提 (タイトルの変更と、head の commit ごとに付く required check のため)。
+# 本文だけの edited でも呼ぶ job を skip しない。skip した run が最新になると、required check の "<job> / pr-title" が未報告になり merge できない
 on:
   workflow_call:
     inputs:
