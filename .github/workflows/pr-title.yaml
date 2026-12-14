@@ -11,7 +11,7 @@ permissions: {}
 concurrency:
   # cancel された check run は同じ commit に残り、Renovate はそれを未完了とみなして CI が通っても自動 merge しない。
   # edited (タイトル・本文・base branch の編集) は同じ commit のまま起きるので run ごとの group にし、ほかの run を待たせも cancel もしない。
-  # PR 番号の group には commit ごとに起きる run だけを入れ、push (synchronize) で前の commit の run を cancel する
+  # PR 番号の group には edited 以外 (opened・synchronize・reopened) の run を入れ、cancel は前の commit の run だけが対象になる push (synchronize) に限る
   group: ${{ github.workflow }}-caller-${{ github.event.action == 'edited' && github.run_id || github.event.pull_request.number }}
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
@@ -21,7 +21,7 @@ jobs:
   pr-title:
     name: pr-title
     # edited は本文だけの編集 (Renovate は PR を作った後や push の後に本文を書き換える) でも起きるので、
-    # タイトルか、検査に使う設定を読む merge 先の base branch が変わったときだけ検査し直す
+    # タイトルが変わったときと、検査の設定を読む merge commit が変わる base branch の変更のときだけ検査し直す
     if: ${{ github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null }}
     permissions:
       contents: read
