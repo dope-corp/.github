@@ -65,7 +65,7 @@ jobs:
         run: |
           # working-directory の指定の誤りや symlink で、検査せずに成功しないよう、追跡された通常のファイルであることを先に確かめる
           entry="$(git ls-files --stage -- pubspec.lock)"
-          if [[ "${entry:0:6}" != 100644 ]]; then
+          if [[ "${entry:0:6}" != 100644 && "${entry:0:6}" != 100755 ]]; then
             echo "::error::pubspec.lock is not a tracked regular file in this directory"
             exit 1
           fi
