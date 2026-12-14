@@ -128,7 +128,8 @@ jobs:
             echo "changed=false" >> "${GITHUB_OUTPUT}"
           else
             echo "changed=true" >> "${GITHUB_OUTPUT}"
-            git diff --cached --binary > "${RUNNER_TEMP}/lock-files.patch"
+            # sidecar の旧版の削除と新版の追加を rename にまとめると push の job が受け付けないので、追加と削除のまま出す
+            git diff --cached --binary --no-renames > "${RUNNER_TEMP}/lock-files.patch"
           fi
 
       - name: Upload lock file changes
@@ -190,8 +191,16 @@ jobs:
           git apply --summary "${patch_file}" > "${RUNNER_TEMP}/lock-files.summary"
           unexpected=false
           paths=()
-          while IFS=$'\t' read -r -d '' _added _deleted path; do
+          # read の IFS で分けるとパスの先頭と末尾のタブが落ちるので、先頭の 2 つの件数だけを外してパスをそのまま使う
+          while IFS= read -r -d '' record; do
+            path="${record#*$'\t'}"
+            path="${path#*$'\t'}"
             paths+=("${path}")
+            # 既に symlink 等のパスへの変更は mode が変わらず --summary に出ないので、head の mode で通常のファイルに限る
+            entry="$(GIT_LITERAL_PATHSPECS=1 git ls-files --stage -- "${path}")"
+            if [[ -n "${entry}" && "${entry:0:6}" != 100644 ]]; then
+              unexpected=true
+            fi
             if [[ "${path}" == *..* ]]; then
               unexpected=true
             elif [[ "${path}" != mise.lock && "${path}" != .mise/locks/* && ( -z "${pub_lock}" || "${path}" != "${pub_lock}" ) ]]; then
@@ -240,7 +249,8 @@ jobs:
           # 書き込みできる token をコマンドラインに載せない (self-hosted runner のプロセス一覧から見える) よう、環境変数の git 設定で渡す。
           # ブランチの先端がこの run の commit のままのときだけ更新する。待つ間にブランチが古い commit へ戻されていると、
           # その上に lock file の commit を足す push は fast-forward として通り、取り除いた commit を戻してしまうため
-          credentials="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          # base64 の -w0 は GNU だけが受け付けるので、macOS の runner でも動くよう改行を tr で除く
+          credentials="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\n')"
           GIT_CONFIG_COUNT=1 \
             GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${credentials}" \
