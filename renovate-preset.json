@@ -50,12 +50,12 @@
       "automergeType": "pr"
     },
     {
-      "description": "Node.js の版は mise.toml・.node-version・.pre-commit-config.yaml の language_version に書くことがあるので、同じ PR で更新する。Node.js の公開日は日付だけで、Renovate は UTC の 0 時に公開されたとみなし、実際の公開から最大 1 日早く 7 日が経ったと判定するので、1 日の余裕を足す",
+      "description": "Node.js の版は mise.toml・.node-version・.pre-commit-config.yaml の language_version に書くことがあるので、同じ PR で更新する。Renovate は Node.js の公開日を index.json の日付 (UTC の 0 時) とみなすが、この日付は最初の配布物を作った日で、配布物が公開されるより数日前になることがあるので、3 日の余裕を足す",
       "matchDatasources": [
         "node-version"
       ],
       "groupName": "Node.js",
-      "minimumReleaseAgeBuffer": "1 day"
+      "minimumReleaseAgeBuffer": "3 days"
     },
     {
       "description": "dope-corp/.github の preset と reusable workflow は org 内で管理するので、公開から 7 日待たずに PR にする",
