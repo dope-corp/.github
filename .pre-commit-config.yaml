@@ -67,6 +67,11 @@ repos:
         files: (^\.github/|(^|/)action\.ya?ml$)
         pass_filenames: false
         include_deleted: true
+      - id: shellcheck
+        name: Lint shell scripts with shellcheck
+        language: system
+        entry: mise exec shellcheck -- shellcheck
+        types: [shell]
       - id: typos
         name: Check spelling with typos
         language: system

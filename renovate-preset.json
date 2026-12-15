@@ -58,11 +58,13 @@
       "minimumReleaseAgeBuffer": "3 days"
     },
     {
-      "description": "dope-corp/.github の preset と reusable workflow は org 内で管理するので、公開から 7 日待たずに PR にする",
+      "description": "dope-corp/.github の preset・reusable workflow・mise の remote task は org 内で管理するので、公開から 7 日待たずに PR にする。mise.toml の remote task の更新が mise manager の更新と同じ PR に入ると、Renovate はその depName も mise lock に tool 名として渡して失敗するので、単独の PR にまとめる",
       "matchPackageNames": [
         "dope-corp/.github"
       ],
-      "minimumReleaseAge": null
+      "minimumReleaseAge": null,
+      "groupName": "dope-corp/.github",
+      "groupSlug": "dope-corp-github"
     },
     {
       "description": "mise の op (1Password CLI) は、mise manager が版の一覧を取る先に公開日が無く、minimumReleaseAge で常に止まるので使わず、公開日を読める custom.onepassword-cli で更新する",
@@ -174,6 +176,17 @@
       "matchStringsStrategy": "recursive",
       "depNameTemplate": "op",
       "datasourceTemplate": "custom.onepassword-cli"
+    },
+    {
+      "customType": "regex",
+      "description": "mise.toml の remote task (file) で commit SHA に固定した dope-corp/.github のファイルを、行末のコメントの版から新しい版の tag の commit へ更新する",
+      "managerFilePatterns": [
+        "/(^|/)mise\\.toml$/"
+      ],
+      "matchStrings": [
+        "\"https://raw\\.githubusercontent\\.com/(?<depName>dope-corp/\\.github)/(?<currentDigest>[a-f0-9]{40})/[^\"]+\"[^\\n#]*#[ \\t]*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-tags"
     },
     {
       "customType": "regex",

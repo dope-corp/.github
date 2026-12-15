@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dope-corp/.github/actions/workflows/ci.yaml/badge.svg?event=pull_request)](https://github.com/dope-corp/.github/actions/workflows/ci.yaml)
 
-dope-corp のリポジトリが共通で使う設定です。各リポジトリは、ここの Renovate preset と reusable workflow を版を固定して参照し、Renovate の更新 PR で新しい版を取り込みます。issue・PR の雛形と `SECURITY.md` は、organization の既定として自動で適用されます。
+dope-corp のリポジトリが共通で使う設定です。各リポジトリは、ここの Renovate preset・reusable workflow・mise のタスクを版を固定して参照し、Renovate の更新 PR で新しい版を取り込みます。issue・PR の雛形と `SECURITY.md` は、organization の既定として自動で適用されます。
 
 | ファイル                                                                               | 内容                                                                                                            |
 | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -15,6 +15,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 | `.github/workflows/reusable-actions-lint.yaml`                                         | workflow を zizmor と jactionlint で online の検査込みで検査する                                                |
 | `.github/workflows/reusable-mise-lock.yaml`                                            | `mise.toml` を変えた PR で `mise.lock` (Flutter では `pubspec.lock` も) を作り直し、PR のブランチに commit する |
 | `.github/workflows/reusable-testflight.yaml`                                           | iOS アプリを mise のタスクでビルド・署名し、TestFlight へ上げる                                                 |
+| `ios-signing/install-keychain.sh` / `ios-signing/remove-keychain.sh`                   | iOS アプリの署名に使う一時 keychain を作る・消す mise のタスク                                                  |
 | `.github/ISSUE_TEMPLATE/` / `.github/PULL_REQUEST_TEMPLATE.md` / `.github/SECURITY.md` | 自前のファイルを持たないリポジトリ (private を含む) に適用される organization の既定                            |
 
 新しいリポジトリは [dope-corp/template](https://github.com/dope-corp/template) から作り、下の「使い方」に従ってここを参照します。
@@ -33,7 +34,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 }
 ```
 
-preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は Renovate の 7 日の猶予の対象外で、自動では merge しません (パッケージマネージャ側の猶予で止まるときの扱いは「公開から 7 日未満の脆弱性の修正」)。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm CLI だけを使うリポジトリ (`package-lock.json` だけがあり、pnpm・Yarn の lock file が無い) なら、npm manager だけで、`minimumReleaseAgePackageManagerSync` (Renovate では experimental) と一緒に有効にします。Renovate は lock file を作り直す npm に猶予を守らせ、守らせられるときだけ待たずに PR を作ります。lock file と同じディレクトリの `.npmrc` に `min-release-age` が無ければ、Renovate が `--before` で 7 日前の日時を渡します。`min-release-age` があれば npm がその値を守るので、Renovate は `--before` を渡さず、値が 7 以上で、`constraints` で npm が 11.10 (`min-release-age` を読む最初の版) 以上に限られるときだけ PR を作ります。満たさなければ PR を作らず、Dependency Dashboard に pending として出します。手元の npm 11.10 以上の `npm install` にも猶予をかけるには、下の例のように `.npmrc` に `min-release-age=7` を書き (`min-release-age-exclude` は書かない。書いた package は猶予なしで lock file に入る)、Renovate のために `constraints` も指定します。
+preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリのファイルの更新を除く)。脆弱性の alert による更新は Renovate の 7 日の猶予の対象外で、自動では merge しません (パッケージマネージャ側の猶予で止まるときの扱いは「公開から 7 日未満の脆弱性の修正」)。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm CLI だけを使うリポジトリ (`package-lock.json` だけがあり、pnpm・Yarn の lock file が無い) なら、npm manager だけで、`minimumReleaseAgePackageManagerSync` (Renovate では experimental) と一緒に有効にします。Renovate は lock file を作り直す npm に猶予を守らせ、守らせられるときだけ待たずに PR を作ります。lock file と同じディレクトリの `.npmrc` に `min-release-age` が無ければ、Renovate が `--before` で 7 日前の日時を渡します。`min-release-age` があれば npm がその値を守るので、Renovate は `--before` を渡さず、値が 7 以上で、`constraints` で npm が 11.10 (`min-release-age` を読む最初の版) 以上に限られるときだけ PR を作ります。満たさなければ PR を作らず、Dependency Dashboard に pending として出します。手元の npm 11.10 以上の `npm install` にも猶予をかけるには、下の例のように `.npmrc` に `min-release-age=7` を書き (`min-release-age-exclude` は書かない。書いた package は猶予なしで lock file に入る)、Renovate のために `constraints` も指定します。
 
 ```json
 {
@@ -211,15 +212,39 @@ build number は本体が `deploy-beta` の直前に UTC の時刻 (`YYMMDDHHMM`
 
 `reusable-claude-sweep.yaml` は、`secrets` で `CLAUDE_CODE_OAUTH_TOKEN` を受け取ります。レビューの起点は呼び出し側の workflow の前回成功した run なので、ほかの job を持たない専用の workflow から呼びます。default branch 以外の手動実行ではレビューしません。Claude (model は Opus) に事前に許可するコマンドは、差分と既存の issue を読むものだけです。Claude は指摘を JSON で返し、issue は Claude を動かさない後続の job が起票します。Claude の job の `GITHUB_TOKEN` は issue を読めるだけで、書けません。public リポジトリでは、悪用できる脆弱性の中身を issue に書かず、非公開での確認が要ることだけを起票します。gh は runner のものではなく、呼び出し側の `mise.toml` で固定した版を使います。
 
+### iOS の署名用の keychain
+
+`ios-signing/install-keychain.sh` は、iOS アプリの配信で署名に使う一時 keychain を作り、配布用の証明書を入れて、ユーザーの keychain の検索リストの先頭に置きます。`ios-signing/remove-keychain.sh` は、その keychain があれば消し、消せなければ失敗します。provisioning profile の配置は、アプリによって数が違うので、利用側のタスクで行います。
+
+利用側は `mise.toml` で mise の remote task として commit SHA で固定して参照し、同じ行の末尾のコメントに版を書きます。Renovate (preset) が新しい版の commit へ更新します。
+
+```toml
+[vars]
+# 同じ Mac で別のアプリの配信が並行しても互いの keychain を消さないよう、アプリごとの名前にする
+keychain_name = "<app>.build.keychain"
+
+[tasks.install-keychain]
+file = "https://raw.githubusercontent.com/dope-corp/.github/<commit SHA>/ios-signing/install-keychain.sh" # <tag>
+env = { KEYCHAIN_NAME = "{{vars.keychain_name}}" }
+hide = true
+
+[tasks.remove-keychain]
+file = "https://raw.githubusercontent.com/dope-corp/.github/<commit SHA>/ios-signing/remove-keychain.sh" # <tag>
+env = { KEYCHAIN_NAME = "{{vars.keychain_name}}" }
+hide = true
+```
+
+`install-keychain` は、`KEYCHAIN_NAME` のほかに、環境変数 `DIST_CERT_P12` (配布用の証明書と秘密鍵の `.p12` を base64 にしたもの) と `DIST_CERT_PASSWORD` (その `.p12` のパスワード) を受け取ります。検索リストはユーザーで 1 つで、読んで書き戻す処理が並行すると互いの keychain を外すので、両方のタスクは keychain の操作を同じ Mac の dope-corp のアプリの間で `/tmp/dope-corp-keychain-search-list.lock` のロックで直列にします。
+
 ## 変更を公開する
 
-`renovate-preset.json` か `.github/workflows/reusable-*.yaml` を変えた PR を main に merge したら、手元で次を実行して、次の版の tag と GitHub Release を作ります。tag を作るまで、変更は各リポジトリに届きません。
+`renovate-preset.json`・`.github/workflows/reusable-*.yaml`・`ios-signing/*.sh` のどれかを変えた PR を main に merge したら、手元で次を実行して、次の版の tag と GitHub Release を作ります。tag を作るまで、変更は各リポジトリに届きません。
 
 ```sh
 mise run release
 ```
 
-タスクは、手元の clone ではなく dope-corp/.github の main と公開済みの tag から次の版を計算し、前の版からの commit を表示して確認を求めます。確認を待つ間に main や最新の版が変わっていたら、何も作らずに止まります。tag だけがあって GitHub Release が無い版 (前回の Release の作成の失敗) があれば、tag を確かめて Release を作るコマンドを表示して止まります。shallow clone では使えません。版は、前の tag 以降に上の 2 種類のファイルを変えた commit の件名と本文 (squash merge なので PR タイトル) のうち、一番大きい変更で決まります。上の 2 種類のファイルが変わっていなければ tag を作りません。
+タスクは、手元の clone ではなく dope-corp/.github の main と公開済みの tag から次の版を計算し、前の版からの commit を表示して確認を求めます。確認を待つ間に main や最新の版が変わっていたら、何も作らずに止まります。tag だけがあって GitHub Release が無い版 (前回の Release の作成の失敗) があれば、tag を確かめて Release を作るコマンドを表示して止まります。shallow clone では使えません。版は、前の tag 以降に上のファイルを変えた commit の件名と本文 (squash merge なので PR タイトル) のうち、一番大きい変更で決まります。上のファイルが変わっていなければ tag を作りません。
 
 | commit の件名・本文                                 | 版    |
 | --------------------------------------------------- | ----- |
@@ -231,7 +256,7 @@ mise run release
 
 tag を CI で作らないのは、`GITHUB_TOKEN` が `workflows` 権限を持てず、workflow ファイルを変えた commit への tag の作成を拒否されることがあるためです。手元の `gh` の認証も、`workflows` 権限が無いとして拒否されたときは `workflow` scope (fine-grained PAT では Workflows の権限) を足します。
 
-各リポジトリでは Renovate が新しい版への更新 PR を作り、minor / patch は CI が通れば自動で merge します (このリポジトリの更新は公開から 7 日待たない)。ただし、同じ PR にまとめられた更新に pin・digest の更新が 1 つでも入ると、PR 全体が人手の merge になります。
+各リポジトリでは Renovate が新しい版への更新を、ほかの依存と分けた 1 つの PR にし、minor / patch は CI が通れば自動で merge します (このリポジトリの更新は公開から 7 日待たない)。ほかの依存と分けるのは、mise.toml の remote task の更新が mise のツールの更新と同じ PR に入ると、Renovate が `mise lock` に渡すツール名にその更新も混ぜて失敗するためです。ただし、同じ PR にまとめられた更新に pin・digest の更新が 1 つでも入ると、PR 全体が人手の merge になります。
 
 このリポジトリの workflow は本体を `$/` で呼ぶので、PR の CI が変更後の本体で動きます。
 
@@ -261,6 +286,6 @@ README.md のタスク一覧を mise.toml から生成し直す
 
 - **Usage:** `release`
 
-preset と reusable workflow の変更を merge した後に、main に次の版の tag と GitHub Release を作る
+利用側が版を固定して参照するファイルの変更を merge した後に、main に次の版の tag と GitHub Release を作る
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->
