@@ -56,7 +56,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # 比べる元 (PR の base) の Gemfile.lock を git show で読むため、履歴を取得する
+          # 比べる元 (PR の base か default branch) の Gemfile.lock を git show で読むため、履歴を取得する
           fetch-depth: 0
 
       # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある
@@ -87,10 +87,20 @@ jobs:
       - name: Check gem release age
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
         run: |
-          mise exec ruby -- ruby - "${BASE_REF}" "${COOLDOWN_DAYS}" <<'RUBY'
+          # pull_request の既定の checkout は PR を base に merge した commit で、1 つめの親が merge 先の base になる。
+          # payload の base.sha はこの親と食い違いうるので使わない。
+          # PR の無い run は default branch の最新と比べ、default branch 自身の run は比べる元が無いので空にする。
+          # ref は式ではなく bash で比べる (式の比較は大文字小文字を区別せず、Main のような別のブランチも default branch とみなす)
+          base_ref=""
+          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+            base_ref=HEAD^1
+          elif [[ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            base_ref="origin/${DEFAULT_BRANCH}"
+          fi
+          mise exec ruby -- ruby - "${base_ref}" "${COOLDOWN_DAYS}" <<'RUBY'
           require "bundler"
           require "json"
           require "net/http"
@@ -140,21 +150,22 @@ jobs:
             advisory&.fetch("ghsa_id")
           end
 
-          base_commit, status = Open3.capture2("git", "rev-parse", "--verify", "--quiet", "#{ref}^{commit}")
-          abort "#{ref} not found" unless status.success?
-          # default branch で workflow_dispatch した run では比べる元が HEAD そのものになり、新しく入る版を決められない
-          if base_commit == Open3.capture2("git", "rev-parse", "HEAD").first
-            puts "::warning::#{ref} is HEAD itself; release age was not checked"
+          if ref.empty?
+            puts "::warning::run on the default branch has no base to compare; release age was not checked"
             exit
           end
-          # <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される。
-          # base に Gemfile.lock が無い (新しく足す・移す) ときは、すべての版を新しく入る版として確かめる
-          base = ""
-          if system("git", "cat-file", "-e", "#{ref}:./Gemfile.lock", err: File::NULL)
+          abort "#{ref} not found" unless system("git", "rev-parse", "--verify", "--quiet", "#{ref}^{commit}", out: File::NULL)
+          # ls-tree の path と <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される。
+          # base に Gemfile.lock が無い (新しく足す・移す) ときは、すべての版を新しく入る版として確かめる。
+          # ファイルの有無を tree で確かめてから読み、ファイルがあるのに読めないときは失敗させる
+          listed, status = Open3.capture2("git", "ls-tree", "--name-only", ref, "Gemfile.lock")
+          abort "cannot read the tree of #{ref}" unless status.success?
+          base_specs = []
+          unless listed.empty?
             base, status = Open3.capture2("git", "show", "#{ref}:./Gemfile.lock")
             abort "cannot read Gemfile.lock at #{ref}" unless status.success?
+            base_specs = locked_specs(base)
           end
-          base_specs = locked_specs(base)
           added = locked_specs(File.read("Gemfile.lock")) - base_specs
           base_versions = base_specs.filter_map {|name, version, _, from| [name, version] if from == RUBYGEMS }.to_h
           now = Time.now

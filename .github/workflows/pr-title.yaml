@@ -23,8 +23,9 @@ concurrency:
 jobs:
   pr-title:
     name: pr-title
-    # 本文だけの編集 (edited) でも skip しない。reusable workflow を呼ぶ job を skip すると check は "pr-title" の名前で残り、
-    # ruleset は同じ commit の最新の run に required check の "pr-title / pr-title" が無いとして merge を止める
+    # skip するのは check が要らない closed だけで、本文だけの編集 (edited) でも skip しない。reusable workflow を呼ぶ job を
+    # skip すると check は "pr-title" の名前で残り、ruleset は同じ commit の最新の run に required check の "pr-title / pr-title" が
+    # 無いとして merge を止める
     if: ${{ github.event.action != 'closed' }}
     permissions:
       contents: read
