@@ -33,7 +33,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 }
 ```
 
-preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は 7 日を待たずに PR になるので、自動では merge しません。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm CLI だけを使うリポジトリ (`package-lock.json` だけがあり、pnpm・Yarn の lock file が無い) なら、npm manager だけで、`minimumReleaseAgePackageManagerSync` (Renovate では experimental) と一緒に有効にします。Renovate は lock file を作り直す npm に猶予を守らせ、守らせられるときだけ待たずに PR を作ります。lock file と同じディレクトリの `.npmrc` に `min-release-age` が無ければ、Renovate が `--before` で 7 日前の日時を渡します。`min-release-age` があれば npm がその値を守るので、Renovate は `--before` を渡さず、値が 7 以上で、`constraints` で npm が 11.10 (`min-release-age` を読む最初の版) 以上に限られるときだけ PR を作ります。満たさなければ PR を作らず、Dependency Dashboard に pending として出します。手元の npm 11.10 以上の `npm install` にも猶予をかけるには、下の例のように `.npmrc` に `min-release-age=7` を書き (`min-release-age-exclude` は書かない。書いた package は猶予なしで lock file に入る)、Renovate のために `constraints` も指定します。
+preset は、自動で merge する更新を公開から 7 日たった版に限ります (このリポジトリの preset と reusable workflow の更新を除く)。脆弱性の alert による更新は Renovate の 7 日の猶予の対象外で、自動では merge しません (パッケージマネージャ側の猶予で止まるときの扱いは「公開から 7 日未満の脆弱性の修正」)。lock file を作り直す `lockFileMaintenance` は、Renovate が上がる版の公開日を検査できないので、preset では有効にしません。使うのは、パッケージマネージャ自身が 7 日の猶予を強制できるときだけです。npm CLI だけを使うリポジトリ (`package-lock.json` だけがあり、pnpm・Yarn の lock file が無い) なら、npm manager だけで、`minimumReleaseAgePackageManagerSync` (Renovate では experimental) と一緒に有効にします。Renovate は lock file を作り直す npm に猶予を守らせ、守らせられるときだけ待たずに PR を作ります。lock file と同じディレクトリの `.npmrc` に `min-release-age` が無ければ、Renovate が `--before` で 7 日前の日時を渡します。`min-release-age` があれば npm がその値を守るので、Renovate は `--before` を渡さず、値が 7 以上で、`constraints` で npm が 11.10 (`min-release-age` を読む最初の版) 以上に限られるときだけ PR を作ります。満たさなければ PR を作らず、Dependency Dashboard に pending として出します。手元の npm 11.10 以上の `npm install` にも猶予をかけるには、下の例のように `.npmrc` に `min-release-age=7` を書き (`min-release-age-exclude` は書かない。書いた package は猶予なしで lock file に入る)、Renovate のために `constraints` も指定します。
 
 ```json
 {
@@ -59,6 +59,33 @@ preset は、利用側の `mise.toml` にある次の 2 つも更新します。
 
 - `op` (1Password CLI): mise manager が版を取る先には公開日が無いので、1Password の公式のリリース履歴ページから公開日付きで取り、7 日の猶予をかけます。
 - `[plugins]` で commit に固定した plugin (`<name> = "https://github.com/<owner>/<repo>#<commit SHA>"`): main の最新の commit への更新を、Dependency Dashboard で承認してから単独の PR にします。plugin のコードは tool の install 時と PR の CI (`mise lock` 等) で実行され、公開日も無いので、Dashboard の項目から差分を読んで承認し、自動では merge しません。承認は更新先の commit ごとで、PR を merge する前に plugin の main が進むと、新しい commit の承認を求められます。古い PR は、そのブランチに手を加えていなければ Renovate が閉じ、手を加えていれば残ります。vfox の plugin を使う tool (`android-sdk`・`op` 等) は、この形で固定します。
+
+### 公開から 7 日未満の脆弱性の修正
+
+Renovate の `minimumReleaseAge` を外しても、パッケージマネージャ自身の猶予 (`.npmrc` の `min-release-age`、Gemfile の source の `cooldown`) は外れず、公開から 7 日未満の修正版では lock file を作れません。npm では Renovate が 7 日たつまで修正の PR を作らず、bundler では PR の lock file を更新できません。待てないときは、Dependabot alert で対象の package・影響を受ける版・最初の修正版を確かめ、修正版の package だけを猶予から外して lock file を作り直し、PR にして人が merge します。どちらの flag もその実行にだけ効き、`.npmrc` や Gemfile には書きません (書くと以後の更新にも猶予がかからない)。
+
+npm (`--package-lock-only` と `--ignore-scripts` で、lock file を確かめ終えるまで依存とプロジェクトの script を動かさない):
+
+```sh
+# 修正版が今の範囲 (package.json・親の依存・overrides) に収まる
+npm update <package> --package-lock-only --ignore-scripts --min-release-age-exclude=<package>
+# 直接の依存で、package.json の範囲を修正版へ上げる (範囲の書き方は今のものに揃え、版を固定している依存には --save-exact を付ける)
+npm install '<package>@<範囲>' --package-lock-only --ignore-scripts --min-release-age-exclude=<package>
+# 間接的な依存で、package.json の overrides に修正版以上の範囲を書いた
+npm install --package-lock-only --ignore-scripts --min-release-age-exclude=<package>
+```
+
+`--min-release-age-exclude` が外すのは指定した package だけで、その依存には猶予が残ります。修正版の依存が 7 日未満の版しか許さないと、解決に失敗するか、optional な依存 (OS ごとのバイナリ等) ならエラーにならずに lock file から抜けます。要る依存は flag を重ねて外します (glob も使える)。`--min-release-age=0` は全 package の猶予を外すので使いません。作った lock file は、`npm ls --package-lock-only --all <package>` で全ての経路が影響を受ける版の外にあることと、外した package の依存が抜けていないことを確かめます。
+
+bundler:
+
+```sh
+bundle lock --update <gem> --conservative --cooldown 0
+```
+
+`--cooldown 0` はすべての gem に効き、`--conservative` は版を選べないので、`Gemfile.lock` の差分が対象の gem の最初の修正版だけかを確かめます。より新しい版が入ったら、Gemfile に一時的に `gem "<gem>", "= <修正版>"` を書いて同じコマンドを実行し、その行を消して `bundle lock` で Gemfile と揃えます (消しても lock された版は変わらない)。pub には猶予の仕組みが無いので、Renovate の PR をそのまま使えます。
+
+`reusable-bundler.yaml` と `reusable-pub.yaml` の公開日の検査は、base の版が GitHub の reviewed advisory の対象で、新しい版がその advisory の最初の修正版 (`first_patched_version`) そのものなら、公開から 7 日未満でも通します。修正版より新しい版や、修正版とともに新しく入るほかの版は通さないので、修正版は advisory の最初の修正版を選びます。npm には CI の公開日の検査が無く、npm 自身の猶予だけが効きます。
 
 ### reusable workflow
 
@@ -144,11 +171,11 @@ job 全体に `BUNDLE_FROZEN=true` を設定し (呼び出し側の `.bundle/con
 | `smoke-command`     | gem を入れた後に実行するコマンド (例: `mise exec ruby -- bundle exec fastlane --version`)。空なら実行しない                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `cooldown-days`     | 公開から求める日数 (既定 7)。Gemfile の `cooldown` と揃える                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-上の表の `paths` は、check を ruleset の required checks にしない前提です。`paths` を絞ると対象外の PR ではこの workflow が起動しないので、required checks にすると、その PR は check が pending のまま merge できません。required checks にするときは `paths` を絞らずに起動し、公開から 7 日未満の修正版を入れる PR は ruleset の bypass で merge します。
+上の表の `paths` は、check を ruleset の required checks にしない前提です。`paths` を絞ると対象外の PR ではこの workflow が起動しないので、required checks にすると、その PR は check が pending のまま merge できません。required checks にするときは `paths` を絞らずに起動し、検査を通らない版 (advisory の最初の修正版でない、公開から 7 日未満の版等) をあえて入れる PR は ruleset の bypass で merge します。
 
-job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: ruby`) ので、コマンドは `ruby` 以外の mise のツールを使えません。公開から 7 日未満の修正版を入れる脆弱性の修正 (Dependabot security updates 等) では 1. が失敗します。これらは自動では merge されないので、内容を確かめて手で merge します。
+job の mise は `ruby` だけを使えるようにする (`MISE_ENABLE_TOOLS: ruby`) ので、コマンドは `ruby` 以外の mise のツールを使えません。1. は、公開から 7 日未満でも advisory の最初の修正版なら通します (「公開から 7 日未満の脆弱性の修正」)。advisory を引くために `GITHUB_TOKEN` で GitHub の API を呼びます。
 
-`reusable-pub.yaml` は、PR の `pubspec.lock` に新しく入る package の版 (追加・版の変更・取得元の変更。直接と間接の依存を問わない) が、公開から `cooldown-days` 日 (既定 7) たっていることを pub.dev の API で確かめます。pub には公開日で版を絞る仕組みが無く、Renovate の preset の `minimumReleaseAge` は更新する直接依存の版にしか効かないので、Renovate が `pubspec.lock` を作り直すと間接依存に公開から間もない版が入りえます。この check が失敗すると、preset の設定 (`platformAutomerge: false`) では Renovate が check の結果を見て PR を自動では merge しません。確かめた版のまま `cooldown-days` 日たてば、CI を再実行して通ります (Renovate が `pubspec.lock` を作り直すと、新しく公開された別の版が入って再び失敗しうる)。公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にします。Flutter SDK が供給する `sdk` の package は対象外です。比べる元は PR を base に merge した commit の親 (merge 先の base) なので、`pull_request` (`closed` を除く) からだけ呼べます。base に `pubspec.lock` が無ければ、すべての版を確かめます。確かめた版がそのまま入るのは、依存を `flutter pub get --enforce-lockfile` で入れる場合です。`reusable-bundler.yaml` と同じく、`paths` を絞るのは check を ruleset の required checks にしない前提です。入力は、共通の入力のほかに `working-directory` (`pubspec.lock` があるディレクトリ、必須) と `cooldown-days` です。公開から 7 日未満の修正版を入れる脆弱性の修正では失敗するので、内容を確かめて手で merge します。
+`reusable-pub.yaml` は、PR の `pubspec.lock` に新しく入る package の版 (追加・版の変更・取得元の変更。直接と間接の依存を問わない) が、公開から `cooldown-days` 日 (既定 7) たっていることを pub.dev の API で確かめます。pub には公開日で版を絞る仕組みが無く、Renovate の preset の `minimumReleaseAge` は更新する直接依存の版にしか効かないので、Renovate が `pubspec.lock` を作り直すと間接依存に公開から間もない版が入りえます。この check が失敗すると、preset の設定 (`platformAutomerge: false`) では Renovate が check の結果を見て PR を自動では merge しません。確かめた版のまま `cooldown-days` 日たてば、CI を再実行して通ります (Renovate が `pubspec.lock` を作り直すと、新しく公開された別の版が入って再び失敗しうる)。公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にします。Flutter SDK が供給する `sdk` の package は対象外です。比べる元は PR を base に merge した commit の親 (merge 先の base) なので、`pull_request` (`closed` を除く) からだけ呼べます。base に `pubspec.lock` が無ければ、すべての版を確かめます。確かめた版がそのまま入るのは、依存を `flutter pub get --enforce-lockfile` で入れる場合です。`reusable-bundler.yaml` と同じく、`paths` を絞るのは check を ruleset の required checks にしない前提です。入力は、共通の入力のほかに `working-directory` (`pubspec.lock` があるディレクトリ、必須) と `cooldown-days` です。公開から 7 日未満でも、advisory の最初の修正版は通します (「公開から 7 日未満の脆弱性の修正」)。
 
 `pubspec.lock` を変えない PR では、flutter を入れずに数秒で成功します。そのため、依存を取得して実行する job (test・analyze・build) の `needs` に置き、公開日を確かめる前に PR の依存のコードを動かさないようにできます。このときは `paths` を絞らずに呼び、push や `workflow_dispatch` では呼ばないようにします (`pull_request` 以外では失敗するため)。
 

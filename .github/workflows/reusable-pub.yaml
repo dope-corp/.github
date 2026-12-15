@@ -91,19 +91,12 @@ jobs:
           # defaults.run.working-directory は run の step にだけ効くので、flutter の版もこのディレクトリの mise の設定で決める
           working_directory: ${{ inputs.working-directory }}
 
-      # pub には公開日で版を絞る仕組みが無く、Renovate が pubspec.lock を作り直すと、間接依存に公開から間もない版が入りうる。
-      # pubspec.lock に新しく入る版 (追加・版の変更・取得元の変更) が公開から cooldown-days 日たっていることを pub.dev の API で確かめる。
-      # 公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にする。Flutter SDK が供給する sdk の
-      # package は Flutter の版の更新とともに変わり、pub.dev に公開日が無いので対象外にする
-      - name: Check package release age
+      # 下の検査が import する、pubspec.lock の reader。1 つの step の run が長くなりすぎないよう、別の step で書く
+      - name: Write pubspec.lock reader
         if: ${{ steps.lock.outputs.changed == 'true' }}
-        env:
-          COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
         run: |
-          script="${RUNNER_TEMP}/check_pub_release_age.dart"
-          cat > "${script}" <<'DART'
+          cat > "${RUNNER_TEMP}/pub_lock.dart" <<'DART'
           import 'dart:convert';
-          import 'dart:io';
 
           const pubDev = 'https://pub.dev';
 
@@ -150,6 +143,26 @@ jobs:
             if (!sawPackages && entries.isEmpty && content.trim().isNotEmpty) throw const FormatException('no packages in pubspec.lock');
             return entries;
           }
+          DART
+
+      # pub には公開日で版を絞る仕組みが無く、Renovate が pubspec.lock を作り直すと、間接依存に公開から間もない版が入りうる。
+      # pubspec.lock に新しく入る版 (追加・版の変更・取得元の変更) が公開から cooldown-days 日たっていることを pub.dev の API で確かめる。
+      # 公開日時を取れない版と、pub.dev 以外から取る版 (git・path・別の registry) も失敗にする。Flutter SDK が供給する sdk の
+      # package は Flutter の版の更新とともに変わり、pub.dev に公開日が無いので対象外にする。
+      # 脆弱性の修正を 7 日待たずに入れられるよう、base の版が GitHub の reviewed advisory の対象で、新しい版がその advisory の
+      # 最初の修正版そのものなら通す。修正版より新しい版や、修正版とともに新しく入るほかの package の版は通さない
+      - name: Check package release age
+        if: ${{ steps.lock.outputs.changed == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
+        run: |
+          script="${RUNNER_TEMP}/check_pub_release_age.dart"
+          cat > "${script}" <<'DART'
+          import 'dart:convert';
+          import 'dart:io';
+
+          import 'pub_lock.dart';
 
           Future<DateTime?> publishedAt(HttpClient client, String name, String version) async {
             final request = await client.getUrl(Uri.parse('$pubDev/api/packages/${Uri.encodeComponent(name)}'));
@@ -162,6 +175,30 @@ jobs:
             return published == null ? null : DateTime.tryParse(published);
           }
 
+          // base の版に効く reviewed advisory のうち、最初の修正版が version のものの ID を返す
+          Future<String?> fixedAdvisory(HttpClient client, String name, String? baseVersion, String version) async {
+            if (baseVersion == null) return null;
+            final uri = Uri.https('api.github.com', '/advisories', {
+              'type': 'reviewed',
+              'ecosystem': 'pub',
+              'affects': '$name@$baseVersion',
+              'per_page': '100',
+            });
+            final request = await client.getUrl(uri);
+            request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
+            request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${Platform.environment['GITHUB_TOKEN']}');
+            final response = await request.close();
+            final body = await response.transform(utf8.decoder).join();
+            if (response.statusCode != 200) throw HttpException('failed to fetch $uri: HTTP ${response.statusCode}');
+            for (final advisory in (jsonDecode(body) as List<dynamic>).cast<Map<String, dynamic>>()) {
+              final vulnerabilities = (advisory['vulnerabilities'] as List<dynamic>).cast<Map<String, dynamic>>();
+              if (vulnerabilities.any((v) => (v['package'] as Map<String, dynamic>)['name'] == name && v['first_patched_version'] == version)) {
+                return advisory['ghsa_id'] as String;
+              }
+            }
+            return null;
+          }
+
           Future<void> main(List<String> args) async {
             final cooldown = Duration(days: int.parse(args[0]));
             if (cooldown.isNegative) throw ArgumentError('cooldown-days must be 0 or more');
@@ -169,7 +206,12 @@ jobs:
             if ((await Process.run('git', ['rev-parse', '--verify', 'HEAD^1'])).exitCode != 0) throw StateError('HEAD^1 not found');
             final base = await Process.run('git', ['show', 'HEAD^1:./pubspec.lock']);
             final baseLock = base.exitCode == 0 ? base.stdout as String : '';
-            final added = lockedPackages(File('pubspec.lock').readAsStringSync()).difference(lockedPackages(baseLock));
+            final basePackages = lockedPackages(baseLock);
+            final added = lockedPackages(File('pubspec.lock').readAsStringSync()).difference(basePackages);
+            final baseVersions = {
+              for (final entry in basePackages)
+                if ((jsonDecode(entry) as List<dynamic>).cast<String>() case [final name, 'hosted', _, final version, pubDev]) name: version,
+            };
             final client = HttpClient();
             final failures = <String>[];
             var checked = 0;
@@ -186,6 +228,11 @@ jobs:
               if (published == null) {
                 failures.add('$name $version: release time not found on $pubDev');
               } else if (DateTime.now().toUtc().difference(published) < cooldown) {
+                final ghsa = await fixedAdvisory(client, name, baseVersions[name], version);
+                if (ghsa != null) {
+                  stdout.writeln('$name $version: released less than ${cooldown.inDays} days ago, allowed as the first patched version for $ghsa');
+                  continue;
+                }
                 failures.add('$name $version: released at ${published.toUtc().toIso8601String()}, less than ${cooldown.inDays} days ago');
               }
             }
