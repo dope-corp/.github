@@ -140,9 +140,20 @@ jobs:
             advisory&.fetch("ghsa_id")
           end
 
-          # <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される
-          base, status = Open3.capture2("git", "show", "#{ref}:./Gemfile.lock")
-          abort "cannot read Gemfile.lock at #{ref}" unless status.success?
+          base_commit, status = Open3.capture2("git", "rev-parse", "--verify", "--quiet", "#{ref}^{commit}")
+          abort "#{ref} not found" unless status.success?
+          # default branch で workflow_dispatch した run では比べる元が HEAD そのものになり、新しく入る版を決められない
+          if base_commit == Open3.capture2("git", "rev-parse", "HEAD").first
+            puts "::warning::#{ref} is HEAD itself; release age was not checked"
+            exit
+          end
+          # <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される。
+          # base に Gemfile.lock が無い (新しく足す・移す) ときは、すべての版を新しく入る版として確かめる
+          base = ""
+          if system("git", "cat-file", "-e", "#{ref}:./Gemfile.lock", err: File::NULL)
+            base, status = Open3.capture2("git", "show", "#{ref}:./Gemfile.lock")
+            abort "cannot read Gemfile.lock at #{ref}" unless status.success?
+          end
           base_specs = locked_specs(base)
           added = locked_specs(File.read("Gemfile.lock")) - base_specs
           base_versions = base_specs.filter_map {|name, version, _, from| [name, version] if from == RUBYGEMS }.to_h

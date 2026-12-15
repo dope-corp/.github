@@ -119,7 +119,7 @@ jobs:
 | workflow                     | 呼び出し側の trigger                                                                                                                          | 呼び出し側の job の `permissions`                     | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
 | `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                                                          | `contents: read`                                      | `gitleaks`                                           |
-| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened]`                                                                            | `contents: read`                                      | `prek`                                               |
+| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened, closed]`。job は `closed` で skip する                                      | `contents: read`                                      | `prek`                                               |
 | `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                             | `contents: read`・`actions: read`・`issues: write`    | `gh`                                                 |
 | `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                      | `contents: read`                                      | `ruby`                                               |
 | `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow | `contents: read`                                      | `flutter`                                            |
@@ -144,6 +144,18 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 
 `reusable-pr-title.yaml` は、呼び出し側の `.pre-commit-config.yaml` にある commitlint の `commit-msg` hook (`id: commitlint`) が入れた commitlint で、`.config/commitlint.config.mjs` の規則を使って、PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを検査します。hook の `entry`・`args` は使いません。hook は dope-corp/template と同じく `language: node` で commitlint を入れる形にし、`mise.toml` で prek 0.5.1 以上 (`prek exec` と、hook の `env` を依存の install にも渡す挙動を使うため) を固定します。hook には、npm 11.10 以上を同梱する Node.js の版を `language_version` に `# renovate: depName=node` を付けて固定し、`env` で `npm_config_min_release_age: "7"` と `npm_config_ignore_scripts: "true"` を渡します。前者が無いと、commitlint が引く依存を runner にある Node.js の npm が解決し、その npm が 11.10 未満なら 7 日の猶予がかかりません。後者は、commitlint の依存の install script が手元と runner で動かないようにします (commitlint とその依存は install script を要さない)。手元の commit と違い、`Merge branch ...`・`Revert ...` 等も commitlint の既定の除外 (`defaultIgnores`) を外して検査します。除外は workflow が外すので、呼び出し側の設定に `defaultIgnores` を書く必要はありません。
 
+呼び出し側の `concurrency` は次のようにします。cancel された check run は同じ commit に残り、Renovate はそれを未完了とみなして自動 merge しません。そのため、同じ commit のまま起きる `edited` (タイトル・本文・base branch の編集) と、同じ commit のまま reopen されうる merge しない `closed` は、run ごとの group にして、ほかの run を cancel しないようにします。merge の `closed` は、merge の後も runner を待ち続ける run (`edited` の run を除く) を cancel するためだけに受け、job は skip します。
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ (github.event.action == 'edited' || (github.event.action == 'closed' && !github.event.pull_request.merged)) && github.run_id || github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' || (github.event.action == 'closed' && github.event.pull_request.merged) }}
+jobs:
+  pr-title:
+    name: pr-title
+    if: ${{ github.event.action != 'closed' }}
+```
+
 `reusable-actions-lint.yaml` は、prek の hook が commit を GitHub API に依存させないよう offline で行う検査を、online の検査 (impostor commit・既知の脆弱な action・参照先の action の照会) を含めて行います。job は `zizmor` と `jactionlint` で、設定は呼び出し側の `.github/zizmor.yml` と `.github/jactionlint.yaml` を使います。
 
 `reusable-mise-lock.yaml` は、`mise.toml` を変えた PR (主に Renovate のツールの更新) で、版は変えずに `mise lock` で `mise.lock` の checksum と URL を作り直し、PR のブランチに commit します。`pub-working-directory` を渡すと、flutter の版が変わった PR ではそのディレクトリで `flutter pub get` を実行し、`pubspec.lock` も作り直します。PR のツールや SDK を実行する job (`mise-lock`) と、差分を検査して push する job (`push-lock-files`) を分けています。push に使う GitHub App の秘密鍵は、後者にだけ渡ります。後者は、lock file の内容の変更と、lockfile 形式 5 の `mise.lock` が npm・PyPI のツールの依存グラフを書く `.mise/locks/` の sidecar の追加・変更・削除以外を含む差分を拒否します (呼び出し側の `.gitignore` は `.mise/locks/` を追跡します)。2 つの job が同じ runner の状態を引き継ぐと分けた意味が無くなるので、runner は job ごとに作り直すもの (GitHub-hosted runner か、使い捨ての self-hosted runner) を使います。PR のブランチの先端が処理した commit のままのときだけ push します。default branch と `release/**` を head にする PR と、fork からの PR には push しません。`GITHUB_TOKEN` の push では次の CI が承認待ちになるので、GitHub App の token で push します。入力は、共通の入力のほかに次のものです。`mise-version` は必須です (`mise lock` が書く内容は mise の版で変わるため)。
@@ -158,7 +170,7 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 
 `reusable-bundler.yaml` は、Renovate の lock file maintenance のように `Gemfile.lock` だけを変える PR の gem の更新を、自動 merge の前に検証します。次を順に行います。
 
-1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。公開日時を取れない版と、取得元が rubygems.org でない版 (git・別の registry 等) も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。リリース等のほかの job が gem を入れる runner の platform はこの workflow からは分からず、bundler は `Gemfile.lock` に無い platform 版も入れうるので、版の公開日はその版のすべての platform 版のうち最も新しいもので判定する。そのため、使う platform 版が古くても、ほかの platform 版の公開から `cooldown-days` 日たっていなければ失敗する。新しい gem のコードが install で動く前に止めるため、最初に行う
+1. `Gemfile.lock` に新しく入る gem の版と `BUNDLED WITH` の bundler の版が、公開から `cooldown-days` 日たっていることを rubygems.org の API で確かめる。公開日時を取れない版と、取得元が rubygems.org でない版 (git・別の registry 等) も失敗にする。Gemfile の `source "https://rubygems.org", cooldown: 7` は bundler が版を選ぶときにだけ効き、公開日時を取れない版 (compact index が使えず full index に fallback したとき等) を除外しないため。リリース等のほかの job が gem を入れる runner の platform はこの workflow からは分からず、bundler は `Gemfile.lock` に無い platform 版も入れうるので、版の公開日はその版のすべての platform 版のうち最も新しいもので判定する。そのため、使う platform 版が古くても、ほかの platform 版の公開から `cooldown-days` 日たっていなければ失敗する。新しい gem のコードが install で動く前に止めるため、最初に行う。比べる元は PR の base で、base に `Gemfile.lock` が無ければ (新しく足す・移す PR)、すべての版を確かめる。PR の無い run (`workflow_dispatch` 等) は default branch と比べ、default branch 自身で動かしたときは比べる版が無いので、検査せずに warning を出す
 2. `install-command` で gem を入れる
 3. `smoke-command` があれば実行し、gem が動くことを確かめる
 
