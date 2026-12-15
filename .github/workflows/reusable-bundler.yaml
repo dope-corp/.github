@@ -81,9 +81,12 @@ jobs:
       # fallback したとき等) を除外しないので、独立に確かめ、公開日時を取れない版も失敗にする。
       # Gemfile.lock の PLATFORMS に無い platform の runner では、bundler が同じ版の別の platform 版を入れうる。
       # gem を入れる runner (リリースの job 等) の platform はこの job からは分からないので、この runner の platform に絞らず、
-      # その版のすべての platform 版のうち、もっとも新しい公開日で判定する
+      # その版のすべての platform 版のうち、もっとも新しい公開日で判定する。
+      # 脆弱性の修正を 7 日待たずに入れられるよう、base の版が GitHub の reviewed advisory の対象で、新しい版がその advisory の
+      # 最初の修正版そのものなら通す。修正版より新しい版や、修正版とともに新しく入るほかの gem の版は通さない
       - name: Check gem release age
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}
           COOLDOWN_DAYS: ${{ inputs.cooldown-days }}
         run: |
@@ -123,10 +126,26 @@ jobs:
             entries.map {|v| [v["platform"], Time.parse(v["created_at"])] }.max_by(&:last)
           end
 
+          # base の版に効く reviewed advisory のうち、最初の修正版が version のものの ID を返す
+          def fixed_advisory(name, base_version, version)
+            return nil unless base_version
+            uri = URI("https://api.github.com/advisories")
+            uri.query = URI.encode_www_form(type: "reviewed", ecosystem: "rubygems", affects: "#{name}@#{base_version}", per_page: 100)
+            request = Net::HTTP::Get.new(uri, "Accept" => "application/vnd.github+json", "Authorization" => "Bearer #{ENV.fetch("GITHUB_TOKEN")}")
+            response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) {|http| http.request(request) }
+            abort "failed to fetch #{uri}: HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+            advisory = JSON.parse(response.body).find do |a|
+              a["vulnerabilities"].any? {|v| v["package"]["name"] == name && v["first_patched_version"] == version }
+            end
+            advisory&.fetch("ghsa_id")
+          end
+
           # <ref>:./<path> は git を実行するディレクトリからの相対パスとして解決される
           base, status = Open3.capture2("git", "show", "#{ref}:./Gemfile.lock")
           abort "cannot read Gemfile.lock at #{ref}" unless status.success?
-          added = locked_specs(File.read("Gemfile.lock")) - locked_specs(base)
+          base_specs = locked_specs(base)
+          added = locked_specs(File.read("Gemfile.lock")) - base_specs
+          base_versions = base_specs.filter_map {|name, version, _, from| [name, version] if from == RUBYGEMS }.to_h
           now = Time.now
           failures = added.filter_map do |name, version, platform, from|
             label = platform == "ruby" ? "#{name} #{version}" : "#{name} #{version} (#{platform})"
@@ -137,6 +156,10 @@ jobs:
             if time.nil?
               "#{label}: release time not found on rubygems.org"
             elsif now - time < cooldown_days * 86_400
+              if (ghsa = fixed_advisory(name, base_versions[name], version))
+                puts "#{label}: released less than #{cooldown_days} days ago, allowed as the first patched version for #{ghsa}"
+                next
+              end
               "#{label}: newest platform build (#{newest_platform}) released at #{time.utc.iso8601}, less than #{cooldown_days} days ago"
             end
           end
