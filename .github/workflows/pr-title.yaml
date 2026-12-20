@@ -33,4 +33,4 @@ jobs:
     uses: $/.github/workflows/reusable-pr-title.yaml
     with:
       # renovate: depName=jdx/mise
-      mise-version: 2026.12.4
+      mise-version: 2026.12.7

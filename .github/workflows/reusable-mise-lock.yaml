@@ -57,7 +57,7 @@ jobs:
       # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある。
       # 古い mise.lock のまま mise install すると checksum の不一致で失敗しうるため、mise 本体だけを入れる (install: false)
       - name: Install mise
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           # 版によって mise lock が書く内容が変わるので、呼び出し元が pin する
           version: ${{ inputs.mise-version }}
