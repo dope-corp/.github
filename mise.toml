@@ -3,17 +3,17 @@ min_version = "2026.11.15"
 
 # exact version で pin し、latest にしない (Renovate が mise.lock と合わせて更新する)。
 [tools]
-prek = "0.6.0"
+prek = "0.6.1"
 jactionlint = "v2.7.1"
-dprint = "0.66.1"
-fnox = "v1.51.0"
+dprint = "0.67.1"
+fnox = "v1.52.0"
 gitleaks = "8.30.1"
 typos = "1.53.0"
 zizmor = "1.33.1"
 # jactionlint が PATH の shellcheck で run: を検査し、prek の hook が shell script を検査するため、ローカルと CI で揃えて pin する
 shellcheck = "0.12.0"
 # release タスクと claude-sweep の reusable workflow が使う
-gh = "2.106.1"
+gh = "2.107.0"
 
 [env]
 # ローカルだけの値は mise.local.toml で上書きする (.gitignore により追跡されない)。
