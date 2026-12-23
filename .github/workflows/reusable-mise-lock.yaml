@@ -2,6 +2,7 @@ name: mise lock (reusable)
 
 # mise.toml を変えた pull request で、版は変えずに mise.lock の checksum と URL を作り直し、PR のブランチに commit する。
 # pub-working-directory を渡すと、flutter の版が変わった PR では pubspec.lock も作り直す。
+# gradle-wrapper.properties の distributionSha256Sum も、distributionUrl の配布物の公式の checksum に合わせる。
 # pull_request (closed を除く) から、1 つの workflow run で 1 回だけ呼ぶ前提 (job 間で受け渡す artifact の名前が run の中で固定のため)
 on:
   workflow_call:
@@ -73,6 +74,33 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: mise lock
 
+      # Renovate の gradle-wrapper manager は、gradlew を commit していないリポジトリ (Flutter の android/ 等) では artifacts の
+      # 更新を飛ばし、Gradle の更新で distributionUrl だけを書き換えて distributionSha256Sum を前の版の値のまま残す
+      # (renovatebot/renovate の lib/modules/manager/gradle-wrapper/artifacts.ts)。Gradle wrapper は checksum の不一致で
+      # ビルドを止めるので、distributionSha256Sum を持つ gradle-wrapper.properties を公式の checksum に合わせる
+      # (Renovate が gradlew の無いリポジトリでも checksum を更新するようになれば、この step は要らない)
+      - name: Update Gradle distribution checksums
+        run: |
+          git ls-files -z -- ':(glob)**/gradle/wrapper/gradle-wrapper.properties' > "${RUNNER_TEMP}/gradle-wrapper-files"
+          while IFS= read -r -d '' properties; do
+            grep -q '^distributionSha256Sum=' "${properties}" || continue
+            # properties の形式では : を \: と書く
+            url="$(sed -n 's/^distributionUrl=//p' "${properties}" | sed 's/\\:/:/g')"
+            # Gradle が配布物と一緒に公開する checksum だけを信頼するので、公式の配布元に限る
+            if [[ ! "${url}" =~ ^https://services\.gradle\.org/distributions/gradle-[0-9A-Za-z.-]+-(bin|all)\.zip$ ]]; then
+              echo "::error file=${properties}::distributionUrl is not a Gradle distribution on services.gradle.org: ${url}"
+              exit 1
+            fi
+            checksum="$(curl -fsSL --proto '=https' --proto-redir '=https' "${url}.sha256")"
+            if [[ ! "${checksum}" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error file=${properties}::${url}.sha256 is not a SHA-256 checksum"
+              exit 1
+            fi
+            # 改行の有無も含めてほかの行を変えないよう、一時ファイルを経由して書き戻す
+            sed "s/^distributionSha256Sum=.*/distributionSha256Sum=${checksum}/" "${properties}" > "${RUNNER_TEMP}/gradle-wrapper.properties"
+            cat "${RUNNER_TEMP}/gradle-wrapper.properties" > "${properties}"
+          done < "${RUNNER_TEMP}/gradle-wrapper-files"
+
       # flutter の版が変わると SDK が固定する依存 (test_api 等) も変わり、CI の `flutter pub get --enforce-lockfile` が失敗するため、
       # pubspec.lock も再解決する。pub は公開日で解決を絞れないので、再解決は flutter の更新に限る
       # (呼び出し元は flutter の更新を自動 merge せず、この差分を人がレビューする)
@@ -123,6 +151,10 @@ jobs:
           if [[ -e .mise/locks || -n "${tracked_sidecars}" ]]; then
             lock_paths+=(.mise/locks)
           fi
+          git ls-files -z -- ':(glob)**/gradle/wrapper/gradle-wrapper.properties' > "${RUNNER_TEMP}/gradle-wrapper-files"
+          while IFS= read -r -d '' properties; do
+            lock_paths+=("${properties}")
+          done < "${RUNNER_TEMP}/gradle-wrapper-files"
           git add -A -- "${lock_paths[@]}"
           if git diff --cached --quiet; then
             echo "changed=false" >> "${GITHUB_OUTPUT}"
@@ -174,7 +206,8 @@ jobs:
           path: ${{ runner.temp }}/lock-files
 
       # 差分は PR のコードを実行した job が作ったものなので、lock file の内容の変更と、.mise/locks/ の sidecar の通常のファイルの
-      # 追加・変更・削除だけを受け付ける (ほかのファイル・名前の変更・mode の変更・symlink を含む差分は、適用せずに失敗させる)
+      # 追加・変更・削除と、gradle-wrapper.properties の distributionSha256Sum の値の変更だけを受け付ける
+      # (ほかのファイル・名前の変更・mode の変更・symlink を含む差分は、適用せずに失敗させる)
       - name: Apply lock file changes
         env:
           PUB_WORKING_DIRECTORY: ${{ inputs.pub-working-directory }}
@@ -191,6 +224,7 @@ jobs:
           git apply --summary "${patch_file}" > "${RUNNER_TEMP}/lock-files.summary"
           unexpected=false
           paths=()
+          gradle_properties=()
           # read の IFS で分けるとパスの先頭と末尾のタブが落ちるので、先頭の 2 つの件数だけを外してパスをそのまま使う
           while IFS= read -r -d '' record; do
             path="${record#*$'\t'}"
@@ -203,6 +237,9 @@ jobs:
             fi
             if [[ "${path}" == *..* ]]; then
               unexpected=true
+            elif [[ "${path}" == gradle/wrapper/gradle-wrapper.properties || "${path}" == */gradle/wrapper/gradle-wrapper.properties ]]; then
+              # 中身は適用した後に確かめる
+              gradle_properties+=("${path}")
             elif [[ "${path}" != mise.lock && "${path}" != .mise/locks/* && ( -z "${pub_lock}" || "${path}" != "${pub_lock}" ) ]]; then
               unexpected=true
             fi
@@ -217,6 +254,37 @@ jobs:
             exit 1
           fi
           git apply --index "${patch_file}"
+          # gradle-wrapper.properties は、行全体が distributionSha256Sum=<64 桁の 16 進> の行の値を、別の 64 桁の 16 進に変えた
+          # 差分だけを受け付ける。行ごとに比べ、両側で同じ行か、両側ともその形の行だけを許す。
+          # Java の Properties は CR でも行を区切り、行末の \ で次の行を続けるので、その形の行が別のキーの一部になりうる。
+          # 物理行と Properties の行を一致させるため、どちらの側も CR と行末の \ を含む行があれば拒否する。
+          # awk の実装によっては NUL で行を切るので、NUL を含むファイルは先に拒否する。
+          # mawk は正規表現の {64} を受け付けない版があるので、桁数は長さで確かめる (distributionSha256Sum= は 22 文字)。
+          # awk は数値に見える入力どうしを数値として比べる (01 と 1 が等しくなる) ので、"" を連結して文字列として比べる
+          # (summary の検査で、ファイルの追加と削除は既に拒否している)
+          for path in "${gradle_properties[@]}"; do
+            # <rev>:<path> の構文はパスの先頭の 0: 等を stage の指定として読み、別のファイルを指しうるので、
+            # パスを文字どおりに扱って blob の object ID を引く
+            head_blob="$(GIT_LITERAL_PATHSPECS=1 git ls-tree --format='%(objectname)' HEAD -- "${path}")"
+            staged_blob="$(GIT_LITERAL_PATHSPECS=1 git ls-files --format='%(objectname)' -- "${path}")"
+            git cat-file blob "${head_blob}" > "${RUNNER_TEMP}/gradle-head"
+            git cat-file blob "${staged_blob}" > "${RUNNER_TEMP}/gradle-staged"
+            tr -d '\000' < "${RUNNER_TEMP}/gradle-head" > "${RUNNER_TEMP}/gradle-head-without-nul"
+            tr -d '\000' < "${RUNNER_TEMP}/gradle-staged" > "${RUNNER_TEMP}/gradle-staged-without-nul"
+            if ! cmp -s "${RUNNER_TEMP}/gradle-head-without-nul" "${RUNNER_TEMP}/gradle-head" \
+              || ! cmp -s "${RUNNER_TEMP}/gradle-staged-without-nul" "${RUNNER_TEMP}/gradle-staged" \
+              || ! awk '
+                function is_checksum(line) { return length(line) == 86 && line ~ /^distributionSha256Sum=[0-9a-f]+$/ }
+                index($0, "\r") > 0 || substr($0, length($0)) == "\\" { rejected = 1 }
+                NR == FNR { head[FNR] = $0; head_lines = FNR; next }
+                FNR > head_lines || (($0 "") != (head[FNR] "") && !(is_checksum($0) && is_checksum(head[FNR]))) { rejected = 1 }
+                { staged_lines = FNR }
+                END { exit (rejected || staged_lines != head_lines) }
+              ' "${RUNNER_TEMP}/gradle-head" "${RUNNER_TEMP}/gradle-staged"; then
+              echo "::error file=${path}::the patch from the mise-lock job changes ${path} other than the distributionSha256Sum value"
+              exit 1
+            fi
+          done
 
       - name: Create GitHub App token
         id: app-token
@@ -241,10 +309,20 @@ jobs:
           # lock file だけの機械的な commit で、hook の検査やテストを走らせない
           # (同じ検査はこの push で起動する CI が行う)
           # Apply lock file changes が検査した差分を git apply --index で index に載せているので、それだけを commit する
-          message="chore: update mise.lock"
-          if [[ -n "${PUB_WORKING_DIRECTORY}" ]] && ! git diff --cached --quiet -- "${PUB_WORKING_DIRECTORY}/pubspec.lock"; then
-            message="chore: update mise.lock and pubspec.lock"
+          updated=()
+          if ! git diff --cached --quiet -- mise.lock .mise/locks; then
+            updated+=(mise.lock)
           fi
+          if [[ -n "${PUB_WORKING_DIRECTORY}" ]] && ! git diff --cached --quiet -- "${PUB_WORKING_DIRECTORY}/pubspec.lock"; then
+            updated+=(pubspec.lock)
+          fi
+          if ! git diff --cached --quiet -- ':(glob)**/gradle/wrapper/gradle-wrapper.properties'; then
+            updated+=(gradle-wrapper.properties)
+          fi
+          message="chore: update ${updated[0]}"
+          for name in "${updated[@]:1}"; do
+            message+=" and ${name}"
+          done
           git -c core.hooksPath=/dev/null commit -m "${message}"
           # 書き込みできる token をコマンドラインに載せない (self-hosted runner のプロセス一覧から見える) よう、環境変数の git 設定で渡す。
           # ブランチの先端がこの run の commit のままのときだけ更新する。待つ間にブランチが古い commit へ戻されていると、
