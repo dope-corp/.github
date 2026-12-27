@@ -1,11 +1,11 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/jactionlint/main/schema/jactionlint-config.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
 profile: pedantic
 
 rules:
   # ubuntu-latest は GitHub が新しい image に切り替えるが、job が使うのは mise で pin したツールと git・gh だけで
   # 影響が小さいので、版を固定して更新の PR を毎回レビューする手間をかけない
   mutable-runner-label: off
-  # 使う action だけを並べ、新しい action は明示して足す。org の Actions 許可設定 (README「GitHub リポジトリ設定」) より広げない
+  # 使う action だけを並べ、新しい action は明示して足す。org の Actions 許可設定 (dope-corp/template の README「GitHub リポジトリ設定」) より広げない
   forbidden-uses:
     allow:
       - actions/checkout
@@ -24,7 +24,7 @@ config-secrets:
   - CLAUDE_CODE_OAUTH_TOKEN
   - FNOX_AGE_KEY
 
-# GitHub の ruleset の設定はコードから読めないので、README「GitHub リポジトリ設定」の ruleset の required checks と手で揃える
+# GitHub の ruleset の設定はコードから読めないので、ruleset「Protect main」の required checks と手で揃える
 required-checks:
   - name: prek
     branches: [main]
