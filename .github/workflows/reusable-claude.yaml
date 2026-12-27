@@ -1,0 +1,69 @@
+name: Claude Code (reusable)
+
+# issue・コメント・レビューの @claude に Claude Code が応答する。
+# 呼び出し元の job は contents: write・pull-requests: write・issues: write・id-token: write・actions: read を許可する。
+# 呼び出し元の workflow は issue_comment・pull_request_review_comment・issues・pull_request_review で起動する。
+# 認証に Claude GitHub App の token を使うので、呼び出し元のリポジトリに App を入れておく
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: job の runs-on に渡す値を JSON で書く (例 "ubuntu-latest"、"self-hosted")
+        type: string
+        default: '"ubuntu-latest"'
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: claude setup-token で発行した token
+        required: true
+
+permissions: {}
+
+jobs:
+  claude:
+    name: claude
+    # runner を起動する前の一次フィルタで、書き込み権限の厳密な検証は claude-code-action の内部で行う。
+    # COLLABORATOR は read-only の outside collaborator を含みうるので許可しない。
+    # issue_comment は comment と issue の両方の author_association を持つため、comment を先に評価する。
+    # | だと zizmor が末尾の改行を ${{ }} の外の文字とみなし、常に真の条件と判定するので >- にする
+    if: >-
+      ${{
+      contains(fromJSON('["OWNER", "MEMBER"]'),
+        github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association) &&
+      (
+        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+        (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      )
+      }}
+
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 30
+
+    # issue / PR 単位で直列化する。実行中の job は push しうるのでキャンセルしない。
+    # 待っている run は 1 つだけで、後から同じ group に入った run に置き換えられる。呼び出し元の workflow に置くと、
+    # @claude の無い投稿の run も group に入って待っている依頼を消すので、if で絞った後の job に置く
+    concurrency:
+      group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
+
+    permissions:
+      contents: write # Claude がブランチに commit を push するため
+      pull-requests: write # Claude が PR にコメントするため
+      issues: write # Claude が issue にコメントするため
+      id-token: write # claude-code-action が OIDC で Claude GitHub App の token を取得するため
+      actions: read # Claude が PR の CI 結果を読むため
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # claude-code-action が自前の token で git 認証を構成するので、checkout の認証情報は残さない
+          persist-credentials: false
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          # environment に移さない。Free plan の private リポジトリでは environment を使えず、public リポジトリで
+          # required reviewers を付けると @claude の起動のたびに承認が要るため
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]

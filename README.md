@@ -9,6 +9,7 @@ dope-corp のリポジトリが共通で使う設定です。各リポジトリ�
 | `renovate-preset.json`                                                                 | Renovate の共通設定                                                                                                                                    |
 | `.github/workflows/reusable-gitleaks.yaml`                                             | 履歴全体の secret スキャン                                                                                                                             |
 | `.github/workflows/reusable-pr-title.yaml`                                             | PR タイトル (と squash merge の commit title) を commitlint で検査する                                                                                 |
+| `.github/workflows/reusable-claude.yaml`                                               | issue・コメント・レビューの `@claude` に Claude Code が応答する                                                                                        |
 | `.github/workflows/reusable-claude-sweep.yaml`                                         | 前回成功した run 以降の差分を Claude Code がレビューし、指摘を `claude-sweep` label の issue にする                                                    |
 | `.github/workflows/reusable-bundler.yaml`                                              | bundler を使うリポジトリで、`Gemfile.lock` に新しく入る gem の公開日を確かめ、gem を入れて動くことを確かめる                                           |
 | `.github/workflows/reusable-pub.yaml`                                                  | Flutter / Dart のリポジトリで、`pubspec.lock` に新しく入る package の版の公開日を確かめる                                                              |
@@ -90,7 +91,7 @@ bundle lock --update <gem> --conservative --cooldown 0
 
 ### reusable workflow
 
-呼び出し側の workflow には trigger・`concurrency`・job の `permissions` を書き、本体を commit SHA で固定して呼びます。版はコメントで併記し、以後は Renovate が更新します。版の tag が指す commit SHA は `gh api repos/dope-corp/.github/commits/<tag> --jq .sha` で得られます。
+呼び出し側の workflow には trigger・`concurrency` (`reusable-claude.yaml` では本体が持つ)・job の `permissions` を書き、本体を commit SHA で固定して呼びます。版はコメントで併記し、以後は Renovate が更新します。版の tag が指す commit SHA は `gh api repos/dope-corp/.github/commits/<tag> --jq .sha` で得られます。
 
 ```yaml
 # .github/workflows/gitleaks.yaml
@@ -114,20 +115,21 @@ jobs:
       mise-version: 2026.11.8
 ```
 
-| workflow                     | 呼び出し側の trigger                                                                                                                                                                                                                                       | 呼び出し側の job の `permissions`                     | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
-| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                                                                                                                                                                       | `contents: read`                                      | `gitleaks`                                           |
-| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened, closed]`。job は `closed` で skip する                                                                                                                                                   | `contents: read`                                      | `prek`                                               |
-| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                                                                                                                                          | `contents: read`・`actions: read`・`issues: write`    | `gh`                                                 |
-| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                                                                                                                                   | `contents: read`                                      | `ruby`                                               |
-| `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow                                                                                                              | `contents: read`                                      | `flutter`                                            |
-| `reusable-actions-lint.yaml` | `pull_request` (`paths` に `.github/**`・`.pre-commit-config.yaml`・`mise.toml`・`mise.lock`) と `workflow_dispatch`                                                                                                                                       | `contents: read`                                      | `zizmor`・`arbitre`・`shellcheck`                    |
-| `reusable-mise-lock.yaml`    | `pull_request` の `types: [opened, synchronize, reopened, closed]` と `paths` に `mise.toml` (Gradle wrapper を持つなら、その `gradle-wrapper.properties` のパス。例 `src/android/gradle/wrapper/gradle-wrapper.properties`)。job は `closed` で skip する | `contents: read` (push は GitHub App の token で行う) | なし                                                 |
-| `reusable-testflight.yaml`   | 配信する branch への `push` (例 `release/**`)、`workflow_dispatch`、`workflow_call`                                                                                                                                                                        | `actions: read`・`contents: read`                     | `fnox`・`ruby` と、ビルドに使うツール                |
+| workflow                     | 呼び出し側の trigger                                                                                                                                                                                                                                       | 呼び出し側の job の `permissions`                                                              | 呼び出し側の `mise.toml` の `[tools]` に固定するもの |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `reusable-gitleaks.yaml`     | `pull_request` (必要なら `schedule`)                                                                                                                                                                                                                       | `contents: read`                                                                               | `gitleaks`                                           |
+| `reusable-pr-title.yaml`     | `pull_request` の `types: [opened, edited, synchronize, reopened, closed]`。job は `closed` で skip する                                                                                                                                                   | `contents: read`                                                                               | `prek`                                               |
+| `reusable-claude.yaml`       | `issue_comment`・`pull_request_review_comment`・`issues`・`pull_request_review`                                                                                                                                                                            | `contents: write`・`pull-requests: write`・`issues: write`・`id-token: write`・`actions: read` | なし                                                 |
+| `reusable-claude-sweep.yaml` | `schedule` と `workflow_dispatch`                                                                                                                                                                                                                          | `contents: read`・`actions: read`・`issues: write`                                             | `gh`                                                 |
+| `reusable-bundler.yaml`      | `pull_request` の `paths` に `Gemfile`・`Gemfile.lock`・`mise.toml`・`mise.lock` と呼び出し側の workflow                                                                                                                                                   | `contents: read`                                                                               | `ruby`                                               |
+| `reusable-pub.yaml`          | `pull_request` の `paths` に `<working-directory>/pubspec.lock` (リポジトリのルートからのパス。例 `src/pubspec.lock`) と呼び出し側の workflow                                                                                                              | `contents: read`                                                                               | `flutter`                                            |
+| `reusable-actions-lint.yaml` | `pull_request` (`paths` に `.github/**`・`.pre-commit-config.yaml`・`mise.toml`・`mise.lock`) と `workflow_dispatch`                                                                                                                                       | `contents: read`                                                                               | `zizmor`・`arbitre`・`shellcheck`                    |
+| `reusable-mise-lock.yaml`    | `pull_request` の `types: [opened, synchronize, reopened, closed]` と `paths` に `mise.toml` (Gradle wrapper を持つなら、その `gradle-wrapper.properties` のパス。例 `src/android/gradle/wrapper/gradle-wrapper.properties`)。job は `closed` で skip する | `contents: read` (push は GitHub App の token で行う)                                          | なし                                                 |
+| `reusable-testflight.yaml`   | 配信する branch への `push` (例 `release/**`)、`workflow_dispatch`、`workflow_call`                                                                                                                                                                        | `actions: read`・`contents: read`                                                              | `fnox`・`ruby` と、ビルドに使うツール                |
 
 本体は呼び出し側の `mise.toml` と `mise.lock` でツールを入れるので、上の列のツールを `[tools]` に固定して `mise.lock` に含めます (dope-corp/template から作ったリポジトリでは固定済み)。
 
-共通の入力です。
+共通の入力です (`reusable-claude.yaml` の入力は `runs-on` だけです)。
 
 | 入力           | 内容                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -206,6 +208,37 @@ build number は本体が `deploy-beta` の直前に UTC の時刻 (`YYMMDDHHMM`
 | `fetch-depth`      | checkout する履歴の深さ (0 以上の整数)。既定 1。`pre-deploy-tasks` が tag や履歴を読むなら 0                                                                                                              |
 | `pre-deploy-tasks` | `install-gems` の前に順に実行する mise のタスク (空白区切り。例 `test`)。環境変数 `GH_TOKEN` でこの job の token を受け取る。job の権限 `actions: read` は、このタスクが workflow の run を読むためのもの |
 | `metadata`         | TestFlight へ上げた後に `deploy-metadata` を呼ぶか。既定 `true`                                                                                                                                           |
+
+`reusable-claude.yaml` は、リポジトリの owner か organization の member が `@claude` と書いたときだけ Claude を動かします。fork の PR では動きません (`claude-code-action` の既定)。ほかの人が書いた本文やコメントも Claude が読み、その中の指示に従うおそれがあるので、内容を確かめてから呼びます。commit とコメントは [Claude GitHub App](https://github.com/apps/claude) の token で行います (organization の全リポジトリに導入済み)。secret `CLAUDE_CODE_OAUTH_TOKEN` は、public リポジトリでは organization secret を使い、private リポジトリでは `claude setup-token` で発行した token をリポジトリの secret に登録します。同じ issue・PR への依頼は、本体が 1 つずつ順に動かします。待てる依頼は 1 つで、さらに依頼すると待っていた方が取り消されます。呼び出し側は次のようにします。
+
+```yaml
+# .github/workflows/claude.yaml
+name: Claude Code
+# 直列化は本体の job の concurrency が担う
+# arbitre ignore=concurrency-limits
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened]
+  pull_request_review:
+    types: [submitted]
+permissions: {}
+jobs:
+  claude:
+    name: claude
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    uses: dope-corp/.github/.github/workflows/reusable-claude.yaml@<commit SHA> # v3.0.0
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+```
 
 `reusable-claude-sweep.yaml` は、`secrets` で `CLAUDE_CODE_OAUTH_TOKEN` を受け取ります。レビューの起点は呼び出し側の workflow の前回成功した run なので、ほかの job を持たない専用の workflow から呼びます。default branch 以外の手動実行ではレビューしません。Claude (model は Opus) に事前に許可するコマンドは、差分と既存の issue を読むものだけです。Claude は指摘を JSON で返し、issue は Claude を動かさない後続の job が起票します。Claude の job の `GITHUB_TOKEN` は issue を読めるだけで、書けません。public リポジトリでは、Claude が悪用できる脆弱性と判定した指摘を、非公開での確認が要ることだけを書いた issue に workflow が置き換えます。変更されたファイルのうち、レビューの結果 (対象から除いた lock file・生成物・バイナリはその理由) を Claude が返さなかったものがあれば、その一覧を issue にします (次回の対象には入りません)。gh は runner のものではなく、呼び出し側の `mise.toml` で固定した版を使います。
 

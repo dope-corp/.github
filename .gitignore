@@ -16,6 +16,7 @@
 !/.github/workflows/claude-sweep.yaml
 !/.github/workflows/pr-title.yaml
 !/.github/workflows/reusable-claude-sweep.yaml
+!/.github/workflows/reusable-claude.yaml
 !/.github/workflows/reusable-gitleaks.yaml
 !/.github/workflows/reusable-pr-title.yaml
 !/.github/workflows/reusable-bundler.yaml
