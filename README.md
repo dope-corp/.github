@@ -66,7 +66,7 @@ preset は、利用側の `mise.toml` にある次の 2 つも更新します。
 
 Renovate の `minimumReleaseAge` を外しても、パッケージマネージャ自身の猶予 (`.npmrc` の `min-release-age`、Gemfile の source の `cooldown`) は外れず、公開から 7 日未満の修正版では lock file を作れません。npm では Renovate が 7 日たつまで修正の PR を作らず、bundler では PR の lock file を更新できません。待てないときは、Dependabot alert で対象の package・影響を受ける版・最初の修正版を確かめ、修正版の package だけを猶予から外して lock file を作り直し、PR にして人が merge します。どちらの flag もその実行にだけ効き、`.npmrc` や Gemfile には書きません (書くと以後の更新にも猶予がかからない)。
 
-npm (`--package-lock-only` と `--ignore-scripts` で、lock file を確かめ終えるまで依存とプロジェクトの script を動かさない):
+npm (`--min-release-age-exclude` は npm 11.17 以上で使える。`--package-lock-only` と `--ignore-scripts` で、lock file を確かめ終えるまで依存とプロジェクトの script を動かさない):
 
 ```sh
 # 修正版が今の範囲 (package.json・親の依存・overrides) に収まる
@@ -142,7 +142,7 @@ check の名前は `<呼び出し側の job の name> / <本体の job の name>
 
 `reusable-gitleaks.yaml` は、共通の入力のほかに `timeout-minutes` (job の timeout の分数、既定 10) を受け取ります。履歴が大きく、空の runner で全履歴の clone に時間がかかるリポジトリで延ばします。
 
-`reusable-pr-title.yaml` は、呼び出し側の `.pre-commit-config.yaml` にある commitlint の `commit-msg` hook (`id: commitlint`) が入れた commitlint で、`.config/commitlint.config.mjs` の規則を使って、PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを検査します。hook の `entry`・`args` は使いません。hook は dope-corp/template と同じく `language: node` で commitlint を入れる形にし、`mise.toml` で prek 0.5.1 以上 (`prek exec` と、hook の `env` を依存の install にも渡す挙動を使うため) を固定します。hook には、npm 11.10 以上を同梱する Node.js の版を `language_version` に `# renovate: depName=node` を付けて固定し、`env` で `npm_config_min_release_age: "7"` と `npm_config_ignore_scripts: "true"` を渡します。前者が無いと、commitlint が引く依存を runner にある Node.js の npm が解決し、その npm が 11.10 未満なら 7 日の猶予がかかりません。後者は、commitlint の依存の install script が手元と runner で動かないようにします (commitlint とその依存は install script を要さない)。手元の commit と違い、`Merge branch ...`・`Revert ...` 等も commitlint の既定の除外 (`defaultIgnores`) を外して検査します。除外は workflow が外すので、呼び出し側の設定に `defaultIgnores` を書く必要はありません。
+`reusable-pr-title.yaml` は、呼び出し側の `.pre-commit-config.yaml` にある commitlint の `commit-msg` hook (`id: commitlint`) が入れた commitlint で、`.config/commitlint.config.mjs` の規則を使って、PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを検査します。hook の `entry`・`args` は使いません。hook は dope-corp/template と同じく `language: node` で commitlint を入れる形にし、`mise.toml` で prek 0.5.1 以上 (`prek exec` と、hook の `env` を依存の install にも渡す挙動を使うため) を固定します。hook には、npm 11.10 以上を同梱する Node.js の版を `language_version` に `# renovate: depName=node` を付けて固定し、`env` で `npm_config_min_release_age: "7"` と `npm_config_ignore_scripts: "true"` を渡します。`language_version` が無いと、commitlint が引く依存を runner にある Node.js の npm が解決し、その npm が 11.10 未満なら 7 日の猶予がかかりません。`npm_config_ignore_scripts` は、commitlint の依存の install script が手元と runner で動かないようにします (commitlint とその依存は install script を要さない)。手元の commit と違い、`Merge branch ...`・`Revert ...` 等も commitlint の既定の除外 (`defaultIgnores`) を外して検査します。除外は workflow が外すので、呼び出し側の設定に `defaultIgnores` を書く必要はありません。
 
 呼び出し側の `concurrency` は次のようにします。cancel された check run は同じ commit に残り、Renovate はそれを未完了とみなして自動 merge しません。そのため、同じ commit のまま起きる `edited` (タイトル・本文・base branch の編集) と、同じ commit のまま reopen されうる merge しない `closed` は、run ごとの group にして、ほかの run を cancel しないようにします。merge の `closed` は、merge の後も runner を待ち続ける run (`edited` の run を除く) を cancel するためだけに受け、job は skip します。
 
