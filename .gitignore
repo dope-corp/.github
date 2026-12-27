@@ -33,6 +33,7 @@
 !/.gitattributes
 !/.editorconfig
 !/README.md
+!/LICENSE
 !/mise.toml
 !/mise.lock
 !/fnox.toml
