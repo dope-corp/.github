@@ -58,7 +58,7 @@ jobs:
       # 呼び出し元の org の Actions 許可設定で jdx/mise-action@* を許可している必要がある。
       # 古い mise.lock のまま mise install すると checksum の不一致で失敗しうるため、mise 本体だけを入れる (install: false)
       - name: Install mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # 版によって mise lock が書く内容が変わるので、呼び出し元が pin する
           version: ${{ inputs.mise-version }}
@@ -288,7 +288,7 @@ jobs:
 
       - name: Create GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ inputs.app-client-id }}
           private-key: ${{ secrets.app-private-key }} # zizmor: ignore[secrets-outside-env] 呼び出し元は environment を作らず repository の secret を渡す
