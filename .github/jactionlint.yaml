@@ -9,6 +9,7 @@ rules:
   forbidden-uses:
     allow:
       - actions/checkout
+      - actions/github-script
       - actions/create-github-app-token
       - actions/upload-artifact
       - actions/download-artifact

@@ -147,8 +147,15 @@ jobs:
       contents: read # checkout と差分の取得のため
       issues: read # 過去の指摘と重複しないよう、既存の issue を読むため
     outputs:
-      findings: ${{ steps.sweep.outputs.structured_output }}
+      findings: ${{ steps.result.outputs.findings }}
     steps:
+      # debug logging では runner が step output の値をログに書くので、悪用できる脆弱性の中身を置き換える前に公開しうる
+      - name: Refuse debug logging in public repositories
+        if: ${{ runner.debug == '1' && !github.event.repository.private }}
+        run: |
+          echo "::error::debug logging would publish Claude's findings; re-run without it"
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,6 +174,10 @@ jobs:
           # gh だけなら毎回取得する方が速い
           cache: false
           install_args: gh
+
+      # git は既定で日本語等を含むパスを escape して表示し、Claude が返すパスと変更ファイルの一覧の表記がずれうる
+      - name: Show non-ASCII paths as is
+        run: git config core.quotePath false
 
       - name: Run Claude Code sweep
         id: sweep
@@ -191,7 +202,7 @@ jobs:
             --model opus
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh search issues:*)"
-            --json-schema '{"type":"object","additionalProperties":false,"required":["findings"],"properties":{"findings":{"type":"array","maxItems":50,"items":{"type":"object","additionalProperties":false,"required":["title","body"],"properties":{"title":{"type":"string","minLength":1,"description":"issue のタイトル"},"body":{"type":"string","minLength":1,"description":"issue の本文 (Markdown)"}}}}}}'
+            --json-schema '{"type":"object","additionalProperties":false,"required":["findings","files"],"properties":{"findings":{"type":"array","maxItems":50,"items":{"type":"object","additionalProperties":false,"required":["title","body","exploitable"],"properties":{"title":{"type":"string","minLength":1,"description":"issue のタイトル"},"body":{"type":"string","minLength":1,"description":"issue の本文 (Markdown)"},"exploitable":{"type":"boolean","description":"悪用できる脆弱性か"}}}},"files":{"type":"array","description":"変更されたファイルごとに 1 件","items":{"type":"object","additionalProperties":false,"required":["path","status"],"properties":{"path":{"type":"string","minLength":1},"status":{"type":"string","enum":["reviewed","lock-file","generated","binary"],"description":"差分を読んだら reviewed、読まずに除いたらその理由"}}}}}}'
           prompt: |
             このリポジトリの定期レビュー sweep を実行してください。
 
@@ -206,8 +217,12 @@ jobs:
 
             手順:
             1. `git log --oneline <base>..<head>` と `git diff --name-status <base>..<head>` で、変更された commit とファイルを把握する。
-            2. 変更されたファイルをすべてレビューする。lock file と生成物を除く各ファイルの差分を
-               `git diff <base>..<head> -- <path>` で読み、要るなら周辺のコードも読む。観点は次のとおり:
+            2. 変更されたファイルをすべてレビューする。lock file・生成物・バイナリを除く各ファイルの差分を
+               `git diff <base>..<head> -- <path>` で読み (改名したファイルは、変更前と変更後の両方のパスを渡す)、
+               要るなら周辺のコードも読む。
+               files には、除いたものも含めて `git diff --name-only <base>..<head>` が表示する全ファイルを、
+               そのままのパスで 1 件ずつ入れる。差分を読み切れなかったファイルは入れない (workflow が、
+               入っていないファイルの一覧を issue にする)。観点は次のとおり:
                - correctness: バグ、エッジケースの見落とし、エラーハンドリングの欠落、レグレッション
                - security: 入力検証、認証・認可、secret の扱い、危険なコマンド実行
                - simplification: コードの重複、既存ユーティリティの再利用漏れ、不要な複雑さ、非効率な実装
@@ -221,11 +236,66 @@ jobs:
                - 問題の説明と、そう判断した根拠
                - 推奨する修正方針
                - severity (high/medium/low) と confidence (high/medium/low)
-            5. 公開範囲が public のときは、悪用できる脆弱性 (security の観点の指摘のうち、攻撃に使えるもの) の
-               対象箇所・内容・根拠・修正方針を、findings にもほかの出力にも書かない。issue と Actions のログは
-               誰でも見られるため。代わりに「非公開で確認が必要なセキュリティ上の指摘がある」とだけ、
-               対象範囲を添えて 1 件入れる。
+            5. 各指摘の exploitable は、悪用できる脆弱性 (security の観点の指摘のうち、攻撃に使えるもの) なら true、
+               それ以外は false にする。迷うものは true にする。
+               公開範囲が public のときは、issue と Actions のログを誰でも見られるため、workflow が true の指摘を
+               「非公開で確認が必要」とだけ書いた issue に置き換える。true の指摘の title と body には「非公開」とだけ書き、
+               対象箇所・内容・根拠・修正方針を、ほかの指摘にもほかの出力にも書かない。
             6. コードは変更しない。
+
+      # structured output をほかの job や env・with に渡すと、値が Actions のログに出る。public リポジトリでは
+      # 悪用できる脆弱性の中身が公開されるので、action が書き出したファイルから読み、この job の中で置き換える
+      - name: Withhold exploitable findings and list unreviewed files
+        id: result
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          EXECUTION_FILE: ${{ steps.sweep.outputs.execution_file }}
+          BASE: ${{ needs.plan.outputs.base }}
+          HEAD: ${{ needs.plan.outputs.head }}
+        with:
+          script: |
+            const { readFileSync } = require("node:fs");
+            const { EXECUTION_FILE, BASE, HEAD } = process.env;
+            const messages = JSON.parse(readFileSync(EXECUTION_FILE, "utf8"));
+            const { findings, files } = messages.findLast(({ type }) => type === "result").structured_output;
+
+            const range = `${BASE}..${HEAD}`;
+            const shortRange = `${BASE.slice(0, 7)}..${HEAD.slice(0, 7)}`;
+
+            const filed = findings.filter(({ exploitable }) => !exploitable || context.payload.repository.private);
+            const withheld = findings.length - filed.length;
+            if (withheld > 0) {
+              filed.push({
+                title: `非公開で確認が必要なセキュリティ上の指摘がある (${shortRange})`,
+                body: [
+                  `定期レビューで、\`${range}\` の差分に、悪用できるおそれのある脆弱性が ${withheld} 件見つかりました。`,
+                  "この issue と Actions のログは誰でも見られるため、どちらにも内容を残していません。手元で同じ範囲をレビューして確かめてください。",
+                ].join("\n\n"),
+              });
+            }
+
+            const statuses = new Map(files.map(({ path, status }) => [path, status]));
+            const { stdout } = await exec.getExecOutput("git", ["diff", "--name-only", range], { silent: true });
+            const missing = [];
+            for (const path of stdout.split("\n").filter(Boolean)) {
+              const status = statuses.get(path);
+              if (status === "reviewed") continue;
+              core.info(`レビューしていないファイル (${status ?? "結果なし"}): ${path}`);
+              if (!status) missing.push(path);
+            }
+            // run を失敗させて次回に同じ範囲をレビューし直すと、毎回読み切れないファイルがあるときに範囲が広がり続ける
+            if (missing.length > 0) {
+              const max = 100; // issue の本文の上限 (65536 文字) を超えないようにする
+              filed.push({
+                title: `定期レビューで読み残したファイルがある (${shortRange})`,
+                body: [
+                  `定期レビューで、\`${range}\` の差分のうち ${missing.length} 件のファイルは、レビューの結果が得られませんでした。次回の定期レビューの対象には入らないので、別にレビューしてください。`,
+                  missing.slice(0, max).map((path) => `- \`${path}\``).join("\n"),
+                  ...(missing.length > max ? [`ほか ${missing.length - max} 件は、review job のログにあります。`] : []),
+                ].join("\n\n"),
+              });
+            }
+            core.setOutput("findings", JSON.stringify(filed));
 
   collect:
     name: collect
@@ -233,31 +303,23 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 5
     permissions: {}
-    outputs:
-      exists: ${{ steps.collect.outputs.exists }}
     steps:
-      # review の structured output が無いとき (GitHub は secret を含むと判定した job output を渡さない) に、
+      # review の findings が空のとき (GitHub は secret を含むと判定した job output を渡さない) に、
       # 指摘を落としたまま run を成功させない。成功した run だけが次回の起点になるので、同じ範囲を次回に再レビューする。
       # job の if で fromJSON の評価が失敗しても run が失敗になるとは限らないため、step で確かめる
-      - name: Check findings
-        id: collect
+      - name: Require the findings output
         env:
-          FINDINGS: ${{ needs.review.outputs.findings }}
+          RECEIVED: ${{ needs.review.outputs.findings != '' }}
         run: |
-          if [[ -z "${FINDINGS}" ]]; then
-            echo "::error::review job did not return structured output"
+          if [[ "${RECEIVED}" != "true" ]]; then
+            echo "::error::review job did not return findings"
             exit 1
-          fi
-          if [[ "${FINDINGS}" =~ ^\{[[:space:]]*\"findings\"[[:space:]]*:[[:space:]]*\[[[:space:]]*\][[:space:]]*\}$ ]]; then
-            echo "exists=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "exists=true" >> "${GITHUB_OUTPUT}"
           fi
 
   file:
     name: file
     needs: [review, collect]
-    if: ${{ needs.collect.outputs.exists == 'true' }}
+    if: ${{ needs.review.outputs.findings != '[]' }}
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 5
     permissions:
@@ -270,7 +332,7 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        finding: ${{ fromJSON(needs.review.outputs.findings).findings }}
+        finding: ${{ fromJSON(needs.review.outputs.findings) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
