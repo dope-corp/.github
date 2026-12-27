@@ -29,16 +29,23 @@
   },
   "packageRules": [
     {
-      "description": "PR が乱立しないよう、major 以外の更新は manager を問わず 1 つの PR にまとめる。major は個別 PR で人手レビューする",
+      "description": "PR が乱立しないよう、major 以外の版の更新は manager を問わず 1 つの PR にまとめる。major は個別 PR で人手レビューする",
       "matchUpdateTypes": [
         "minor",
-        "patch",
+        "patch"
+      ],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch"
+    },
+    {
+      "description": "版の変わらない digest の更新は、tag の付け替え (乗っ取られた action やイメージの公開でよく起きる) でも起き、公開日時で猶予を判定できないので、pin とあわせて人手でレビューする。自動で merge しない更新が minor / patch の集約 PR に入ると集約 PR 全体が自動で merge されなくなるので、別の PR に分ける",
+      "matchUpdateTypes": [
         "pin",
         "digest",
         "pinDigest"
       ],
-      "groupName": "all non-major dependencies",
-      "groupSlug": "all-minor-patch"
+      "groupName": "non-major dependencies to review",
+      "groupSlug": "non-major-review"
     },
     {
       "description": "minor / patch は minimumReleaseAge 経過後、CI green なら自動 merge する。GitHub の auto-merge は required status check の無いリポジトリで CI を待たずに merge するため、Renovate 自身が全 status check を確かめて merge する (platformAutomerge: false)。major は猶予期間だけでは供給網攻撃への備えが足りないため人手でレビューする",
