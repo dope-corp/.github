@@ -1,6 +1,6 @@
 name: Actions lint (reusable)
 
-# prek の zizmor・jactionlint の hook は commit を GitHub API に依存させないよう offline で動くので、
+# prek の zizmor・arbitre の hook は commit を GitHub API に依存させないよう offline で動くので、
 # online の検査 (impostor commit・既知の脆弱な action・参照先の action の照会) を含めてここで実行する
 on:
   workflow_call:
@@ -55,17 +55,17 @@ jobs:
           ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
         run: mise exec zizmor -- zizmor --persona auditor --strict-collection .
 
-  jactionlint:
-    name: jactionlint
+  arbitre:
+    name: arbitre
     permissions:
       contents: read
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 10
     env:
-      # 呼び出し元の mise.toml の hook (postinstall 等) は jactionlint 以外のツールを前提にしうるので動かさない
+      # 呼び出し元の mise.toml の hook (postinstall 等) は arbitre 以外のツールを前提にしうるので動かさない
       MISE_NO_HOOKS: "1"
       # mise exec は mise.toml の全ツールを解決しようとするので、この job が入れるツールに限る
-      MISE_ENABLE_TOOLS: jactionlint,shellcheck
+      MISE_ENABLE_TOOLS: arbitre,shellcheck
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,11 +81,11 @@ jobs:
           minimum_release_age: 7d
           # cache は runner に残ったツールまで含めて mise のディレクトリ全体を save / restore し、大きなツールがあると timeout する
           cache: false
-          install_args: jactionlint shellcheck
+          install_args: arbitre shellcheck
 
       # --online=strict: 照会できなかった action を黙って飛ばさない。
       # --shellcheck: shellcheck が無いときに run: の検査を黙って飛ばさず失敗にする
-      - name: Run jactionlint with online checks
+      - name: Run arbitre with online checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: mise exec jactionlint shellcheck -- jactionlint --strict-exit --online=strict --shellcheck shellcheck
+        run: mise exec arbitre shellcheck -- arbitre --strict-exit --online=strict --shellcheck shellcheck
