@@ -46,6 +46,13 @@ jobs:
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
     steps:
+      # push する先は開いている PR のブランチなので、ほかのイベントや閉じた PR では動かさない
+      - name: Reject events other than pull_request
+        if: ${{ github.event_name != 'pull_request' || github.event.action == 'closed' }}
+        run: |
+          echo "::error::this workflow pushes to the branch of an open pull request; call it on pull_request except closed"
+          exit 1
+
       # PR のコードを実行するので、checkout に認証情報を残さない
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -205,8 +212,8 @@ jobs:
           name: lock-files-patch
           path: ${{ runner.temp }}/lock-files
 
-      # 差分は PR のコードを実行した job が作ったものなので、lock file の内容の変更と、.mise/locks/ の sidecar の通常のファイルの
-      # 追加・変更・削除と、gradle-wrapper.properties の distributionSha256Sum の値の変更だけを受け付ける
+      # 差分は PR のコードを実行した job が作ったものなので、lock file の通常のファイルとしての追加と内容の変更と、.mise/locks/ の
+      # sidecar の通常のファイルの追加・変更・削除と、gradle-wrapper.properties の distributionSha256Sum の値の変更だけを受け付ける
       # (ほかのファイル・名前の変更・mode の変更・symlink を含む差分は、適用せずに失敗させる)
       - name: Apply lock file changes
         env:
@@ -245,6 +252,9 @@ jobs:
             fi
           done < "${RUNNER_TEMP}/lock-files.numstat"
           while IFS= read -r line; do
+            if [[ "${line}" == " create mode 100644 mise.lock" || ( -n "${pub_lock}" && "${line}" == " create mode 100644 ${pub_lock}" ) ]]; then
+              continue
+            fi
             if [[ ! "${line}" =~ ^\ (create|delete)\ mode\ 100644\ \.mise/locks/[^\"]+$ ]]; then
               unexpected=true
             fi
