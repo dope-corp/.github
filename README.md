@@ -158,7 +158,33 @@ jobs:
 
 `reusable-actions-lint.yaml` は、prek の hook が commit を GitHub API に依存させないよう offline で行う検査を、online の検査 (impostor commit・既知の脆弱な action・参照先の action の照会) を含めて行います。job は `zizmor` と `arbitre` で、設定は呼び出し側の `.github/zizmor.yml` と `.github/arbitre.yaml` を使います。
 
-`reusable-mise-lock.yaml` は、`mise.toml` を変えた PR (主に Renovate のツールの更新) で、版は変えずに `mise lock` で `mise.lock` の checksum と URL を作り直し、PR のブランチに commit します。`pub-working-directory` を渡すと、flutter の版が変わった PR ではそのディレクトリで `flutter pub get` を実行し、`pubspec.lock` も作り直します。`distributionSha256Sum` を持つ `gradle-wrapper.properties` は、その値を `distributionUrl` の配布物の公式の checksum (`<distributionUrl>.sha256`) に合わせます。Renovate は `gradlew` を commit していないリポジトリ (Flutter の `android/` 等) では、Gradle の更新で `distributionUrl` だけを書き換え、checksum を前の版の値のまま残すためです。`distributionUrl` が `https://services.gradle.org/distributions/` の配布物でなければ失敗します。PR のツールや SDK を実行する job (`mise-lock`) と、差分を検査して push する job (`push-lock-files`) を分けています。push に使う GitHub App の秘密鍵は、後者にだけ渡ります。後者は、lock file の追加と内容の変更と、lockfile 形式 5 の `mise.lock` が npm・PyPI のツールの依存グラフを書く `.mise/locks/` の sidecar の追加・変更・削除と、`gradle-wrapper.properties` の `distributionSha256Sum` の値の変更以外を含む差分を拒否します (呼び出し側の `.gitignore` は `.mise/locks/` を追跡します)。2 つの job が同じ runner の状態を引き継ぐと分けた意味が無くなるので、runner は job ごとに作り直すもの (GitHub-hosted runner か、使い捨ての self-hosted runner) を使います。PR のブランチの先端が処理した commit のままのときだけ push します。default branch と `release/**` を head にする PR と、fork からの PR には push しません。`pull_request` 以外のイベントと `closed` では失敗します。`GITHUB_TOKEN` の push では次の CI が承認待ちになるので、GitHub App の token で push します。入力は、共通の入力のほかに次のものです。`mise-version` は必須です (`mise lock` が書く内容は mise の版で変わるため)。
+`reusable-mise-lock.yaml` は、`mise.toml` を変えた PR (主に Renovate のツールの更新) で、版は変えずに `mise lock` で `mise.lock` の checksum と URL を作り直し、PR のブランチに commit します。PR のブランチに `mise.lock` が無ければ、新しく作って commit します。`pub-working-directory` を渡すと、flutter の版が変わった PR ではそのディレクトリで `flutter pub get` を実行し、`pubspec.lock` も作り直します。
+
+`distributionSha256Sum` を持つ `gradle-wrapper.properties` は、その値を `distributionUrl` の配布物の公式の checksum (`<distributionUrl>.sha256`) に合わせます。Renovate は `gradlew` を commit していないリポジトリ (Flutter の `android/` 等) では、Gradle の更新で `distributionUrl` だけを書き換え、checksum を前の版の値のまま残すためです。`distributionUrl` が `https://services.gradle.org/distributions/` の配布物でなければ失敗します。
+
+PR のツールや SDK を実行する job (`mise-lock`) と、差分を検査して push する job (`push-lock-files`) を分けています。push に使う GitHub App の秘密鍵は、後者にだけ渡ります。後者は、次の変更以外を含む差分を拒否します。
+
+- `mise.lock` と `pubspec.lock` の追加と内容の変更
+- `.mise/locks/` の sidecar の追加・変更・削除。lockfile 形式 5 の `mise.lock` は、npm・PyPI のツールの依存グラフをここに書きます。呼び出し側の `.gitignore` は `.mise/locks/` を追跡します
+- `gradle-wrapper.properties` の `distributionSha256Sum` の値の変更
+
+2 つの job が同じ runner の状態を引き継ぐと分けた意味が無くなるので、runner は job ごとに作り直すもの (GitHub-hosted runner か、使い捨ての self-hosted runner) を使います。
+
+push は GitHub App の token で行います。`GITHUB_TOKEN` の push では、次の CI が承認待ちになるためです。push するのは、PR のブランチの先端が処理した commit のままのときだけです。default branch と `release/**` を head にする PR と、fork からの PR には push しません。
+
+`pull_request` 以外のイベントと `closed` では失敗します。呼び出し側は、PR を閉じた後も待機・実行している run を cancel するためだけに `closed` を受け、job は次のように skip します。PR の更新では、push している途中の run を止めないよう cancel しません。merge の `closed` では `github.ref` が base branch を指すので、`concurrency` の group は PR 番号で組みます。
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action == 'closed' }}
+jobs:
+  mise-lock:
+    name: mise-lock
+    if: ${{ github.event.action != 'closed' }}
+```
+
+入力は、共通の入力のほかに次のものです。`mise-version` は必須です (`mise lock` が書く内容は mise の版で変わるため)。
 
 | 入力・secret               | 内容                                                                                                                                    |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
